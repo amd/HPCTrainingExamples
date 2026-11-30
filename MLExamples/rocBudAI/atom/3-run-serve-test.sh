@@ -15,7 +15,7 @@ cat > "${SB}" <<EOF
 #SBATCH --output=${LOGDIR}/k3-serve-test-%j.log
 set -uo pipefail
 LOG=${LOGDIR}/k3-server-\${SLURM_JOB_ID}.log
-RBK_ATOM_PYLIB="${ATOM_PYLIB}" RBK_AITER="${AITER_DIR}" RBK_HF_HOME="${HF_HOME}" \
+RBAI_ATOM_PYLIB="${ATOM_PYLIB}" RBAI_AITER="${AITER_DIR}" RBAI_HF_HOME="${HF_HOME}" \
     "${SERVE}" > "\${LOG}" 2>&1 &
 SPID=\$!
 echo "waiting for /v1/models (up to ~60 min for load+JIT)..."

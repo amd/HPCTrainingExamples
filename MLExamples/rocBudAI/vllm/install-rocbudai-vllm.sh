@@ -88,7 +88,7 @@ Client (agent):
   --model NAME          agent-facing served model id (default: per --variant,
                         musespark for muse, lechonk for lechonk).
   --context-limit N     context window opencode advertises; must match the
-                        server's --max-model-len / RBK_MAXLEN (default: ${CONTEXT_LIMIT}).
+                        server's --max-model-len / RBAI_MAXLEN (default: ${CONTEXT_LIMIT}).
   --port N              port the vLLM server listens on (default: ${PORT}).
   --partition P         Slurm partition for node auto-detect + rocbudai-submit
                         (default: ${PARTITION}).
@@ -201,9 +201,9 @@ info "installing serve helper (bin/rocbudai-serve-vllm)"
 if [[ $DRY_RUN -eq 0 ]]; then
     cp "${SERVE_SRC}" "${PREFIX}/bin/rocbudai-serve-vllm"
     chmod 0755 "${PREFIX}/bin/rocbudai-serve-vllm"
-    # RBK_-prefixed serve vars (e.g. RBK_HF_HOME). Anchored `.*$` so defaults that
+    # RBAI_-prefixed serve vars (e.g. RBAI_HF_HOME). Anchored `.*$` so defaults that
     # contain ${USER} (which has a literal '}') are matched in full.
-    _sed_serve() { sed -i -E "s|^(RBK_$1=\"\\\$\\{RBK_$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-vllm"; }
+    _sed_serve() { sed -i -E "s|^(RBAI_$1=\"\\\$\\{RBAI_$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-vllm"; }
     # Bare serve vars (VLLM_MODULE / VLLM_MODULEPATH, matching the atom recipe).
     _sed_serve_bare() { sed -i -E "s|^($1=\"\\\$\\{$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-vllm"; }
     _sed_serve VARIANT "${VARIANT}"   # bake the chosen model so the helper serves it by default
@@ -325,7 +325,7 @@ setenv("ROCBUDAI_BACKEND", "vllm")
 setenv("ROCBUDAI_OPENAI_PROVIDER", "vllm")
 
 -- Context window opencode advertises for the model. Must match the server's
--- --max-model-len (rocbudai-serve-vllm RBK_MAXLEN) so the agent does not compact
+-- --max-model-len (rocbudai-serve-vllm RBAI_MAXLEN) so the agent does not compact
 -- early or overshoot and get a 400.
 if os.getenv("ROCBUDAI_CONTEXT_LIMIT") == nil or os.getenv("ROCBUDAI_CONTEXT_LIMIT") == "" then
     setenv("ROCBUDAI_CONTEXT_LIMIT", "${CONTEXT_LIMIT}")

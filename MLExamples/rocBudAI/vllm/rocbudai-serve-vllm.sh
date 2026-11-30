@@ -3,7 +3,7 @@
 # mainline vLLM (OpenAI-compatible), serving on 0.0.0.0:8000 so
 # `module load rocbudai` (ROCBUDAI_BACKEND=vllm) talks to it.
 #
-# RBK_VARIANT selects the model and its defaults below: muse (default,
+# RBAI_VARIANT selects the model and its defaults below: muse (default,
 # Muse-Spark-Open) or lechonk (Mistral Large 4). Every value is overridable.
 #
 # Run this INSIDE your own exclusive MI355X allocation, e.g.:
@@ -17,34 +17,35 @@
 # shared, world-readable HF cache (downloaded once).
 #
 # Tunables (env):
-#   RBK_VARIANT       muse (default) | lechonk
-#   RBK_MODEL         HF checkpoint to serve (variant default below)
-#   RBK_SERVED_NAME   agent-facing model id (variant default below)
-#   RBK_PORT          (default 8000)
-#   RBK_TP            tensor-parallel degree (default 8 = whole node)
-#   RBK_EP            expert parallel: 1 for throughput >32 concurrent, 0 for lowest latency (default 0)
-#   RBK_DSPARK        DSpark speculative decoding 1/0 (muse 1; lechonk 0)
-#   RBK_DSPARK_MODEL  draft model (muse Inferact/Muse-Spark-Open-DSpark; lechonk: bundled, empty)
-#   RBK_ATTN_BACKEND  vLLM --attention-backend (muse ROCM_AITER_FA; lechonk empty = vLLM picks)
-#   RBK_MAXLEN        --max-model-len (default 131072)
-#   RBK_MAXSEQS       --max-num-seqs (default 8; raise with lower context)
-#   RBK_GPU_UTIL      --gpu-memory-utilization (default 0.90)
-#   RBK_REASONING_EFFORT  muse server-wide default minimal|low|medium|high|xhigh (default high);
+#   RBAI_VARIANT      muse (default) | lechonk
+#   RBAI_MODEL        HF checkpoint to serve (variant default below)
+#   RBAI_SERVED_NAME  agent-facing model id (variant default below)
+#   RBAI_PORT         (default 8000)
+#   RBAI_HOST         bind address (default 0.0.0.0; 127.0.0.1 for local-only)
+#   RBAI_TP           tensor-parallel degree (default 8 = whole node)
+#   RBAI_EP           expert parallel: 1 for throughput >32 concurrent, 0 for lowest latency (default 0)
+#   RBAI_DSPARK       DSpark speculative decoding 1/0 (muse 1; lechonk 0)
+#   RBAI_DSPARK_MODEL draft model (muse Inferact/Muse-Spark-Open-DSpark; lechonk: bundled, empty)
+#   RBAI_ATTN_BACKEND vLLM --attention-backend (muse ROCM_AITER_FA; lechonk empty = vLLM picks)
+#   RBAI_MAXLEN       --max-model-len (default 131072)
+#   RBAI_MAXSEQS      --max-num-seqs (default 8; raise with lower context)
+#   RBAI_GPU_UTIL     --gpu-memory-utilization (default 0.90)
+#   RBAI_REASONING_EFFORT muse server-wide default minimal|low|medium|high|xhigh (default high);
 #                     lechonk keeps the model's own default (high)
-#   RBK_REASONING_PARSER / RBK_TOOL_PARSER  vLLM parsers (variant default below)
-#   RBK_USE_AITER     AITER kernels on (default 1; both variants require them)
-#   RBK_HF_HOME       weights cache (default /shared/$USER/hf-cache)
+#   RBAI_REASONING_PARSER / RBAI_TOOL_PARSER vLLM parsers (variant default below)
+#   RBAI_USE_AITER    AITER kernels on (default 1; both variants require them)
+#   RBAI_HF_HOME      weights cache (default /shared/$USER/hf-cache)
 #   VLLM_MODULE       model-capable vLLM Lmod module built by 2-build-engine.sh
 #                     (muse vllm/0.32.1-pt2.14.1; lechonk vllm/0.34.0-pt2.14.1)
 #   VLLM_MODULEPATH   dir to 'module use' so VLLM_MODULE resolves
 #                     (default /shared/$USER/modulefiles)
-#   RBK_EXTRA         extra args appended to the server command
+#   RBAI_EXTRA        extra args appended to the server command
 set -euo pipefail
 
-RBK_VARIANT="${RBK_VARIANT:-muse}"
+RBAI_VARIANT="${RBAI_VARIANT:-muse}"
 
 # ── Per-variant model defaults ────────────────────────────────────────────────
-case "${RBK_VARIANT}" in
+case "${RBAI_VARIANT}" in
     muse)
         _DEF_MODEL="amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4"
         _DEF_SERVED="musespark"
@@ -59,7 +60,7 @@ case "${RBK_VARIANT}" in
         # FP8 checkpoint; routed experts are re-quantized to MXFP4 at load (env below).
         _DEF_MODEL="mistralai/Mistral-Large-4-1T-A52B"
         _DEF_SERVED="lechonk"
-        # Bundled drafter; DSpark at TP8 is not validated on ROCm (use RBK_TP=4 RBK_DSPARK=1).
+        # Bundled drafter; DSpark at TP8 is not validated on ROCm (use RBAI_TP=4 RBAI_DSPARK=1).
         _DEF_DSPARK="0"; _DEF_DSPARK_MODEL=""
         _DEF_REASONING_PARSER="mistral"; _DEF_TOOL_PARSER="mistral"
         _DEF_REASONING_EFFORT=""         # not injected; the model defaults to high
@@ -67,39 +68,39 @@ case "${RBK_VARIANT}" in
         _DEF_ATTN_BACKEND=""             # let vLLM pick its sparse MLA backend
         _DEF_VLLM_MODULE="vllm/0.34.0-pt2.14.1"
         ;;
-    *) echo "[serve-vllm] ERROR: unknown RBK_VARIANT='${RBK_VARIANT}' (use muse|lechonk)" >&2; exit 2 ;;
+    *) echo "[serve-vllm] ERROR: unknown RBAI_VARIANT='${RBAI_VARIANT}' (use muse|lechonk)" >&2; exit 2 ;;
 esac
 
-RBK_MODEL="${RBK_MODEL:-${_DEF_MODEL}}"
-RBK_SERVED_NAME="${RBK_SERVED_NAME:-${_DEF_SERVED}}"
-RBK_PORT="${RBK_PORT:-8000}"
+RBAI_MODEL="${RBAI_MODEL:-${_DEF_MODEL}}"
+RBAI_SERVED_NAME="${RBAI_SERVED_NAME:-${_DEF_SERVED}}"
+RBAI_PORT="${RBAI_PORT:-8000}"
 # Bind on all interfaces so the agent (rocBudAI TUI) can reach this server from
 # the LOGIN node — the agent must NOT run on this compute node or it contends
-# for CPU with the model. Set RBK_HOST=127.0.0.1 to restrict to local-only.
-RBK_HOST="${RBK_HOST:-0.0.0.0}"
-RBK_TP="${RBK_TP:-8}"
-RBK_EP="${RBK_EP:-0}"
-RBK_DSPARK="${RBK_DSPARK:-${_DEF_DSPARK}}"
-RBK_DSPARK_MODEL="${RBK_DSPARK_MODEL:-${_DEF_DSPARK_MODEL}}"
+# for CPU with the model. Set RBAI_HOST=127.0.0.1 to restrict to local-only.
+RBAI_HOST="${RBAI_HOST:-0.0.0.0}"
+RBAI_TP="${RBAI_TP:-8}"
+RBAI_EP="${RBAI_EP:-0}"
+RBAI_DSPARK="${RBAI_DSPARK:-${_DEF_DSPARK}}"
+RBAI_DSPARK_MODEL="${RBAI_DSPARK_MODEL:-${_DEF_DSPARK_MODEL}}"
 # 131072 (not the AMD muse recipe's 32768) so the ~28k-token rocBudAI persona leaves
 # working room; the Muse MXFP4 variant is validated up to 1048576 at low --max-num-seqs.
-RBK_MAXLEN="${RBK_MAXLEN:-131072}"
-RBK_MAXSEQS="${RBK_MAXSEQS:-8}"
-RBK_GPU_UTIL="${RBK_GPU_UTIL:-0.90}"
+RBAI_MAXLEN="${RBAI_MAXLEN:-131072}"
+RBAI_MAXSEQS="${RBAI_MAXSEQS:-8}"
+RBAI_GPU_UTIL="${RBAI_GPU_UTIL:-0.90}"
 # Muse pins reasoning_effort server-wide for quality with faster turnaround (a
 # client's own reasoning_effort still wins per request). See README "Turnaround".
-RBK_REASONING_EFFORT="${RBK_REASONING_EFFORT:-${_DEF_REASONING_EFFORT}}"
-RBK_REASONING_PARSER="${RBK_REASONING_PARSER:-${_DEF_REASONING_PARSER}}"
-RBK_TOOL_PARSER="${RBK_TOOL_PARSER:-${_DEF_TOOL_PARSER}}"
-RBK_USE_AITER="${RBK_USE_AITER:-${_DEF_USE_AITER}}"
-RBK_HF_HOME="${RBK_HF_HOME:-/shared/${USER}/hf-cache}"
+RBAI_REASONING_EFFORT="${RBAI_REASONING_EFFORT:-${_DEF_REASONING_EFFORT}}"
+RBAI_REASONING_PARSER="${RBAI_REASONING_PARSER:-${_DEF_REASONING_PARSER}}"
+RBAI_TOOL_PARSER="${RBAI_TOOL_PARSER:-${_DEF_TOOL_PARSER}}"
+RBAI_USE_AITER="${RBAI_USE_AITER:-${_DEF_USE_AITER}}"
+RBAI_HF_HOME="${RBAI_HF_HOME:-/shared/${USER}/hf-cache}"
 # Empty lets vLLM pick the attention backend.
-RBK_ATTN_BACKEND="${RBK_ATTN_BACKEND-${_DEF_ATTN_BACKEND}}"
-RBK_EXTRA="${RBK_EXTRA:-}"
+RBAI_ATTN_BACKEND="${RBAI_ATTN_BACKEND-${_DEF_ATTN_BACKEND}}"
+RBAI_EXTRA="${RBAI_EXTRA:-}"
 
 ROCM_MODULE="${ROCM_MODULE:-rocm/7.2.2}"
 # model-capable vLLM module built from source (2-build-engine.sh), and the Lmod
-# root to `module use` so it resolves. Bare (not RBK_-prefixed) to match the
+# root to `module use` so it resolves. Bare (not RBAI_-prefixed) to match the
 # sibling atom recipe's VLLM_MODULE and this kit's config.sh.
 VLLM_MODULE="${VLLM_MODULE:-${_DEF_VLLM_MODULE}}"
 VLLM_MODULEPATH="${VLLM_MODULEPATH:-/shared/${USER}/modulefiles}"
@@ -169,7 +170,7 @@ if ! command -v vllm >/dev/null 2>&1; then
 fi
 
 # Shared, world-readable weights cache; serve offline (no egress needed).
-export HF_HOME="${RBK_HF_HOME}"
+export HF_HOME="${RBAI_HF_HOME}"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
 
@@ -188,12 +189,12 @@ mkdir -p "${AITER_JIT_DIR}"
 export VLLM_NO_ROCM_SYMBOL_PROMOTION="${VLLM_NO_ROCM_SYMBOL_PROMOTION:-1}"
 
 # AITER kernels (both variants need them; without them muse's MXFP4 MoE aborts).
-# Driven from RBK_USE_AITER because the vllm module sets VLLM_ROCM_USE_AITER=0.
-export VLLM_ROCM_USE_AITER="${RBK_USE_AITER}"
-export VLLM_ROCM_USE_AITER_MOE="${RBK_USE_AITER}"
-if [[ "${RBK_VARIANT}" == "muse" ]]; then
+# Driven from RBAI_USE_AITER because the vllm module sets VLLM_ROCM_USE_AITER=0.
+export VLLM_ROCM_USE_AITER="${RBAI_USE_AITER}"
+export VLLM_ROCM_USE_AITER_MOE="${RBAI_USE_AITER}"
+if [[ "${RBAI_VARIANT}" == "muse" ]]; then
     export VLLM_ROCM_MUSE_MOE_REDUCE_DTYPE="${VLLM_ROCM_MUSE_MOE_REDUCE_DTYPE:-bf16}"
-elif [[ "${RBK_VARIANT}" == "lechonk" ]]; then
+elif [[ "${RBAI_VARIANT}" == "lechonk" ]]; then
     # FP8 routed experts re-quantized to MXFP4 at load; AITER sparse MLA and all-reduce.
     export VLLM_FP8_MOE_REQUANT="${VLLM_FP8_MOE_REQUANT:-mxfp4}"
     export VLLM_FP8_MOE_REQUANT_ACT="${VLLM_FP8_MOE_REQUANT_ACT:-a8w4}"   # a8w4 (TP8) | a4w4 (TP4 specialized decode)
@@ -211,52 +212,52 @@ export VLLM_USE_BREAKABLE_CUDAGRAPH="${VLLM_USE_BREAKABLE_CUDAGRAPH:-1}"
 export VLLM_USE_RUST_FRONTEND="${VLLM_USE_RUST_FRONTEND:-0}"
 
 # Load format: muse is an HF safetensors checkpoint, lechonk a native Mistral one.
-case "${RBK_VARIANT}" in
-    lechonk) RBK_FMT_ARG=(--tokenizer-mode mistral --config-format mistral --load-format mistral) ;;
-    *)       RBK_FMT_ARG=(--tokenizer-mode hf --config-format auto --load-format safetensors --generation-config vllm) ;;
+case "${RBAI_VARIANT}" in
+    lechonk) RBAI_FMT_ARG=(--tokenizer-mode mistral --config-format mistral --load-format mistral) ;;
+    *)       RBAI_FMT_ARG=(--tokenizer-mode hf --config-format auto --load-format safetensors --generation-config vllm) ;;
 esac
 
 # Attention backend (optional; empty lets vLLM pick).
-RBK_ATTN_ARG=()
-[[ -n "${RBK_ATTN_BACKEND}" ]] && RBK_ATTN_ARG=(--attention-backend "${RBK_ATTN_BACKEND}")
+RBAI_ATTN_ARG=()
+[[ -n "${RBAI_ATTN_BACKEND}" ]] && RBAI_ATTN_ARG=(--attention-backend "${RBAI_ATTN_BACKEND}")
 
 # Expert parallel (throughput) vs plain TP (lowest single-request latency).
-RBK_EP_ARG=()
-if [[ "${RBK_EP}" == "1" || "${RBK_EP,,}" == "true" ]]; then
-    RBK_EP_ARG=(--enable-expert-parallel)
+RBAI_EP_ARG=()
+if [[ "${RBAI_EP}" == "1" || "${RBAI_EP,,}" == "true" ]]; then
+    RBAI_EP_ARG=(--enable-expert-parallel)
 fi
 
 # DSpark speculative decoding. Muse loads a separate draft model and needs its
 # short-query 3D attention schedule + KV layout (via env); lechonk's is bundled.
-RBK_SPEC_ARG=()
-if [[ "${RBK_DSPARK}" == "1" || "${RBK_DSPARK,,}" == "true" ]]; then
-    if [[ "${RBK_VARIANT}" == "muse" ]]; then
-        if [[ -z "${RBK_DSPARK_MODEL}" ]]; then
-            say "ERROR: RBK_DSPARK=1 but RBK_DSPARK_MODEL is empty — set a draft model or RBK_DSPARK=0."
+RBAI_SPEC_ARG=()
+if [[ "${RBAI_DSPARK}" == "1" || "${RBAI_DSPARK,,}" == "true" ]]; then
+    if [[ "${RBAI_VARIANT}" == "muse" ]]; then
+        if [[ -z "${RBAI_DSPARK_MODEL}" ]]; then
+            say "ERROR: RBAI_DSPARK=1 but RBAI_DSPARK_MODEL is empty — set a draft model or RBAI_DSPARK=0."
             exit 2
         fi
         export AITER_UNIFIED_ATTN_SHORT_QUERY_3D="${AITER_UNIFIED_ATTN_SHORT_QUERY_3D:-1}"
         export VLLM_KV_CACHE_LAYOUT="${VLLM_KV_CACHE_LAYOUT:-LBHNC}"
-        RBK_SPEC_ARG=(--speculative-config "{\"method\":\"dspark\",\"model\":\"${RBK_DSPARK_MODEL}\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\",\"rejection_sample_method\":\"block\",\"enable_adaptive_verification\":false,\"attention_backend\":\"ROCM_AITER_FA\"}")
+        RBAI_SPEC_ARG=(--speculative-config "{\"method\":\"dspark\",\"model\":\"${RBAI_DSPARK_MODEL}\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\",\"rejection_sample_method\":\"block\",\"enable_adaptive_verification\":false,\"attention_backend\":\"ROCM_AITER_FA\"}")
     else
         # The checkpoint fixes the draft depth at 3.
-        RBK_SPEC_ARG=(--speculative-config '{"method":"dspark","num_speculative_tokens":3}')
+        RBAI_SPEC_ARG=(--speculative-config '{"method":"dspark","num_speculative_tokens":3}')
     fi
 fi
 
 # Server-wide default reasoning effort. Muse reads it as a chat-template kwarg (a
 # client's own value still wins). Lechonk's mistral tokenizer bypasses the chat
 # template, so it keeps the model default.
-RBK_EFFORT_ARG=()
-if [[ "${RBK_VARIANT}" == "muse" && -n "${RBK_REASONING_EFFORT}" ]]; then
-    RBK_EFFORT_ARG=(--default-chat-template-kwargs "{\"reasoning_effort\": \"${RBK_REASONING_EFFORT}\"}")
+RBAI_EFFORT_ARG=()
+if [[ "${RBAI_VARIANT}" == "muse" && -n "${RBAI_REASONING_EFFORT}" ]]; then
+    RBAI_EFFORT_ARG=(--default-chat-template-kwargs "{\"reasoning_effort\": \"${RBAI_REASONING_EFFORT}\"}")
 fi
 
 # Variant-specific args: muse pins executor, dtype, attention and graph mode;
 # lechonk passes only its load format and lets vLLM pick the rest.
-RBK_VARIANT_ARGS=("${RBK_FMT_ARG[@]}" "${RBK_ATTN_ARG[@]}")
-if [[ "${RBK_VARIANT}" == "muse" ]]; then
-    RBK_VARIANT_ARGS+=(
+RBAI_VARIANT_ARGS=("${RBAI_FMT_ARG[@]}" "${RBAI_ATTN_ARG[@]}")
+if [[ "${RBAI_VARIANT}" == "muse" ]]; then
+    RBAI_VARIANT_ARGS+=(
         --language-model-only --dtype bfloat16
         --distributed-executor-backend mp
         --max-num-batched-tokens 8192
@@ -265,28 +266,28 @@ if [[ "${RBK_VARIANT}" == "muse" ]]; then
     )
 fi
 
-say "variant=${RBK_VARIANT}  node=$(hostname)  model=${RBK_MODEL}  served=${RBK_SERVED_NAME}  tp=${RBK_TP}  ep=${RBK_EP}  dspark=${RBK_DSPARK}"
-say "port=${RBK_PORT}  max_len=${RBK_MAXLEN}  max_seqs=${RBK_MAXSEQS}  reasoning=${RBK_REASONING_EFFORT:-model default}  aiter=${RBK_USE_AITER}"
+say "variant=${RBAI_VARIANT}  node=$(hostname)  model=${RBAI_MODEL}  served=${RBAI_SERVED_NAME}  tp=${RBAI_TP}  ep=${RBAI_EP}  dspark=${RBAI_DSPARK}"
+say "port=${RBAI_PORT}  max_len=${RBAI_MAXLEN}  max_seqs=${RBAI_MAXSEQS}  reasoning=${RBAI_REASONING_EFFORT:-model default}  aiter=${RBAI_USE_AITER}"
 say "HF_HOME=${HF_HOME}  AITER_JIT_DIR=${AITER_JIT_DIR}"
 say "vllm=$(command -v vllm)  ($(vllm --version 2>/dev/null | head -1))"
-say "starting vLLM — first load of ${RBK_MODEL} + graph capture takes several minutes."
-say "wait for: 'Application startup complete' / 'Uvicorn running on http://${RBK_HOST}:${RBK_PORT}'"
+say "starting vLLM — first load of ${RBAI_MODEL} + graph capture takes several minutes."
+say "wait for: 'Application startup complete' / 'Uvicorn running on http://${RBAI_HOST}:${RBAI_PORT}'"
 say "then, ON THE LOGIN NODE, point the agent here and launch it:"
-say "    export ROCBUDAI_OPENAI_BASE=http://$(hostname -s):${RBK_PORT}/v1"
+say "    export ROCBUDAI_OPENAI_BASE=http://$(hostname -s):${RBAI_PORT}/v1"
 say "    cd <project-dir> && module load rocbudai"
 echo
 
-exec vllm serve "${RBK_MODEL}" \
-    --served-model-name "${RBK_SERVED_NAME}" \
-    --tensor-parallel-size "${RBK_TP}" \
-    "${RBK_EP_ARG[@]}" \
-    --max-model-len "${RBK_MAXLEN}" \
-    --max-num-seqs "${RBK_MAXSEQS}" \
-    --gpu-memory-utilization "${RBK_GPU_UTIL}" \
-    "${RBK_VARIANT_ARGS[@]}" \
-    --reasoning-parser "${RBK_REASONING_PARSER}" --tool-call-parser "${RBK_TOOL_PARSER}" --enable-auto-tool-choice \
-    --host "${RBK_HOST}" \
-    --port "${RBK_PORT}" \
-    "${RBK_SPEC_ARG[@]}" \
-    "${RBK_EFFORT_ARG[@]}" \
-    ${RBK_EXTRA}
+exec vllm serve "${RBAI_MODEL}" \
+    --served-model-name "${RBAI_SERVED_NAME}" \
+    --tensor-parallel-size "${RBAI_TP}" \
+    "${RBAI_EP_ARG[@]}" \
+    --max-model-len "${RBAI_MAXLEN}" \
+    --max-num-seqs "${RBAI_MAXSEQS}" \
+    --gpu-memory-utilization "${RBAI_GPU_UTIL}" \
+    "${RBAI_VARIANT_ARGS[@]}" \
+    --reasoning-parser "${RBAI_REASONING_PARSER}" --tool-call-parser "${RBAI_TOOL_PARSER}" --enable-auto-tool-choice \
+    --host "${RBAI_HOST}" \
+    --port "${RBAI_PORT}" \
+    "${RBAI_SPEC_ARG[@]}" \
+    "${RBAI_EFFORT_ARG[@]}" \
+    ${RBAI_EXTRA}

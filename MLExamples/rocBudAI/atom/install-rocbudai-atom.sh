@@ -85,7 +85,7 @@ Client (agent):
                         | mi300a (default: gfx950, this being an MI355X recipe).
   --model NAME          served model id (default: ${MODEL}).
   --context-limit N     context window opencode advertises; must match the
-                        server's --max-model-len / RBK_MAXLEN (default: ${CONTEXT_LIMIT}).
+                        server's --max-model-len / RBAI_MAXLEN (default: ${CONTEXT_LIMIT}).
   --port N              port the ATOM server listens on (default: ${PORT}).
   --partition P         Slurm partition for node auto-detect + rocbudai-submit
                         (default: ${PARTITION}).
@@ -191,7 +191,8 @@ info "installing serve helper (bin/rocbudai-serve-kimi)"
 if [[ $DRY_RUN -eq 0 ]]; then
     cp "${SERVE_SRC}" "${PREFIX}/bin/rocbudai-serve-kimi"
     chmod 0755 "${PREFIX}/bin/rocbudai-serve-kimi"
-    _sed_serve() { sed -i -E "s|^(RBK_$1=\"\\\$\\{RBK_$1:-)[^}]*(\\}\")|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-kimi"; }
+    # Anchored `.*$` so defaults that contain ${USER} (a literal '}') match in full.
+    _sed_serve() { sed -i -E "s|^(RBAI_$1=\"\\\$\\{RBAI_$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-kimi"; }
     [[ -n "${HF_HOME_DIR}"   ]] && _sed_serve HF_HOME   "${HF_HOME_DIR}"
     [[ -n "${ATOM_PYLIB_DIR}" ]] && _sed_serve ATOM_PYLIB "${ATOM_PYLIB_DIR}"
     [[ -n "${AITER_DIR}"     ]] && _sed_serve AITER     "${AITER_DIR}"
@@ -310,7 +311,7 @@ setenv("ROCBUDAI_BACKEND", "vllm")
 setenv("ROCBUDAI_OPENAI_PROVIDER", "vllm")
 
 -- Context window opencode advertises for the model. Must match the server's
--- --max-model-len (rocbudai-serve-kimi RBK_MAXLEN) so the agent does not compact
+-- --max-model-len (rocbudai-serve-kimi RBAI_MAXLEN) so the agent does not compact
 -- early or overshoot and get a 400.
 if os.getenv("ROCBUDAI_CONTEXT_LIMIT") == nil or os.getenv("ROCBUDAI_CONTEXT_LIMIT") == "" then
     setenv("ROCBUDAI_CONTEXT_LIMIT", "${CONTEXT_LIMIT}")

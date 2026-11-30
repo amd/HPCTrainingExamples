@@ -14,41 +14,45 @@
 # online ptpc_fp8 quant (ATOM recipes/Kimi-K3.md + AMD Day-0 article).
 #
 # Tunables (env):
-#   RBK_MODEL      (default moonshotai/Kimi-K3)
-#   RBK_PORT       (default 8000)
-#   RBK_TP         (default 8)
-#   RBK_MAXLEN     (default 131072; Kimi-K3 supports up to 1048576)
-#   RBK_GPU_UTIL   (default 0.93)
-#   RBK_HF_HOME    (default /shared/$USER/hf-cache)
-#   RBK_ATOM_PYLIB (default /shared/$USER/opt/atom-pylib)
-#   RBK_EXTRA      (extra args appended to the server command)
+#   RBAI_MODEL     (default moonshotai/Kimi-K3)
+#   RBAI_PORT      (default 8000)
+#   RBAI_HOST      (default 0.0.0.0; 127.0.0.1 for local-only)
+#   RBAI_TP        (default 8)
+#   RBAI_MAXLEN    (default 131072; Kimi-K3 supports up to 1048576)
+#   RBAI_GPU_UTIL  (default 0.93)
+#   RBAI_REASONING_EFFORT (low|high|max; default high)
+#   RBAI_PREFIX_CACHING   (1/0; default 1)
+#   RBAI_HF_HOME   (default /shared/$USER/hf-cache)
+#   RBAI_ATOM_PYLIB (default /shared/$USER/opt/atom-pylib)
+#   RBAI_AITER     (default /shared/$USER/opt/aiter-wheel)
+#   RBAI_EXTRA     (extra args appended to the server command)
 set -euo pipefail
 
-RBK_MODEL="${RBK_MODEL:-moonshotai/Kimi-K3}"
-RBK_PORT="${RBK_PORT:-8000}"
+RBAI_MODEL="${RBAI_MODEL:-moonshotai/Kimi-K3}"
+RBAI_PORT="${RBAI_PORT:-8000}"
 # Bind on all interfaces so the agent (rocBudAI TUI) can reach this server from
 # the LOGIN node — the agent must NOT run on this compute node or it contends
-# for CPU with the model. Set RBK_HOST=127.0.0.1 to restrict to local-only.
-RBK_HOST="${RBK_HOST:-0.0.0.0}"
-RBK_TP="${RBK_TP:-8}"
-RBK_MAXLEN="${RBK_MAXLEN:-131072}"   # agent prompts (persona + code) exceed 16k
-RBK_GPU_UTIL="${RBK_GPU_UTIL:-0.93}"
-RBK_HF_HOME="${RBK_HF_HOME:-/shared/${USER}/hf-cache}"
-RBK_ATOM_PYLIB="${RBK_ATOM_PYLIB:-/shared/${USER}/opt/atom-pylib}"
+# for CPU with the model. Set RBAI_HOST=127.0.0.1 to restrict to local-only.
+RBAI_HOST="${RBAI_HOST:-0.0.0.0}"
+RBAI_TP="${RBAI_TP:-8}"
+RBAI_MAXLEN="${RBAI_MAXLEN:-131072}"   # agent prompts (persona + code) exceed 16k
+RBAI_GPU_UTIL="${RBAI_GPU_UTIL:-0.93}"
+RBAI_HF_HOME="${RBAI_HF_HOME:-/shared/${USER}/hf-cache}"
+RBAI_ATOM_PYLIB="${RBAI_ATOM_PYLIB:-/shared/${USER}/opt/atom-pylib}"
 # Newer AITER than the one bundled in the vllm module — ATOM needs its newer
 # symbols (topk_select, etc.). Pinned release v0.1.25 built for ROCm 7.2 (matches
 # the rocm/7.2.2 module), prebuilt gfx950 kernels. Prepended so it shadows the
 # module's older aiter.
-RBK_AITER="${RBK_AITER:-/shared/${USER}/opt/aiter-wheel}"
+RBAI_AITER="${RBAI_AITER:-/shared/${USER}/opt/aiter-wheel}"
 # Default reasoning effort (low|high|max). Kimi-K3 defaults to "max" (very long
 # hidden reasoning, ~5x slower turns); "high" keeps quality with fast turnaround.
 # A client's own reasoning_effort still wins per request. See README "Turnaround".
-RBK_REASONING_EFFORT="${RBK_REASONING_EFFORT:-high}"
+RBAI_REASONING_EFFORT="${RBAI_REASONING_EFFORT:-high}"
 # Prefix caching (1=on, 0=off). The agent resends a large stable prefix (persona +
 # addendum + history) every turn; caching its KV cuts per-turn prefill from
 # seconds to ~0. ATOM supports it for Kimi-K3/KDA and defaults it on. Set 0 to disable.
-RBK_PREFIX_CACHING="${RBK_PREFIX_CACHING:-1}"
-RBK_EXTRA="${RBK_EXTRA:-}"
+RBAI_PREFIX_CACHING="${RBAI_PREFIX_CACHING:-1}"
+RBAI_EXTRA="${RBAI_EXTRA:-}"
 
 ROCM_MODULE="${ROCM_MODULE:-rocm/7.2.2}"
 VLLM_MODULE="${VLLM_MODULE:-vllm/0.19.1-pt2.10.0}"
@@ -108,10 +112,10 @@ module load "${VLLM_MODULE}"
 # transformers 5.16.1) ahead of the module path so both win; torch still
 # resolves from the module. Order matters: aiter-nightly must precede the
 # module's dist-packages so its newer `aiter` shadows the bundled one.
-export PYTHONPATH="${RBK_AITER}:${RBK_ATOM_PYLIB}:${PYTHONPATH:-}"
+export PYTHONPATH="${RBAI_AITER}:${RBAI_ATOM_PYLIB}:${PYTHONPATH:-}"
 
 # Shared, world-readable weights cache; serve offline (no egress needed).
-export HF_HOME="${RBK_HF_HOME}"
+export HF_HOME="${RBAI_HF_HOME}"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
 
@@ -144,43 +148,43 @@ export AITER_FDA_USE_GLUON="${AITER_FDA_USE_GLUON:-0}"
 ONLINE_QUANT='{"global_quant_config": "ptpc_fp8", "exclude_layer": ["lm_head", "model.embed_tokens", "*self_attn.[qkv]_conv1d*", "*block_sparse_moe.experts*", "*block_sparse_moe.routed_expert_*", "*vision_tower*", "*mm_projector*"]}'
 
 # Apply the default effort to every request as a chat-template kwarg.
-RBK_EFFORT_ARG=()
-if [[ -n "${RBK_REASONING_EFFORT}" ]]; then
-    RBK_EFFORT_ARG=(--default-chat-template-kwargs "{\"thinking_effort\": \"${RBK_REASONING_EFFORT}\"}")
+RBAI_EFFORT_ARG=()
+if [[ -n "${RBAI_REASONING_EFFORT}" ]]; then
+    RBAI_EFFORT_ARG=(--default-chat-template-kwargs "{\"thinking_effort\": \"${RBAI_REASONING_EFFORT}\"}")
 fi
 
 # Prefix caching toggle (ATOM's BooleanOptionalAction flag).
-if [[ "${RBK_PREFIX_CACHING}" == "0" || "${RBK_PREFIX_CACHING,,}" == "false" ]]; then
-    RBK_PREFIX_ARG=(--no-enable_prefix_caching)
+if [[ "${RBAI_PREFIX_CACHING}" == "0" || "${RBAI_PREFIX_CACHING,,}" == "false" ]]; then
+    RBAI_PREFIX_ARG=(--no-enable_prefix_caching)
 else
-    RBK_PREFIX_ARG=(--enable_prefix_caching)
+    RBAI_PREFIX_ARG=(--enable_prefix_caching)
 fi
 
-say "node=$(hostname)  model=${RBK_MODEL}  tp=${RBK_TP}  port=${RBK_PORT}  max_len=${RBK_MAXLEN}  reasoning=${RBK_REASONING_EFFORT:-max(default)}"
+say "node=$(hostname)  model=${RBAI_MODEL}  tp=${RBAI_TP}  port=${RBAI_PORT}  max_len=${RBAI_MAXLEN}  reasoning=${RBAI_REASONING_EFFORT:-max(default)}"
 say "HF_HOME=${HF_HOME}  AITER_JIT_DIR=${AITER_JIT_DIR}"
-say "engine=ATOM ($(python3 -c 'import atom,os;print(os.path.dirname(atom.__file__))' 2>/dev/null || echo "${RBK_ATOM_PYLIB}/atom"))"
-say "aiter=$(python3 -c 'import aiter,os;print(os.path.dirname(aiter.__file__))' 2>/dev/null || echo "${RBK_AITER}/aiter")"
+say "engine=ATOM ($(python3 -c 'import atom,os;print(os.path.dirname(atom.__file__))' 2>/dev/null || echo "${RBAI_ATOM_PYLIB}/atom"))"
+say "aiter=$(python3 -c 'import aiter,os;print(os.path.dirname(aiter.__file__))' 2>/dev/null || echo "${RBAI_AITER}/aiter")"
 say "starting ATOM — first load of Kimi-K3 (1.56 TB) + JIT kernel build takes several minutes."
-say "wait for: 'Application startup complete' / 'Uvicorn running on http://${RBK_HOST}:${RBK_PORT}'"
+say "wait for: 'Application startup complete' / 'Uvicorn running on http://${RBAI_HOST}:${RBAI_PORT}'"
 say "then, ON THE LOGIN NODE, point the agent here and launch it:"
-say "    export ROCBUDAI_OPENAI_BASE=http://$(hostname -s):${RBK_PORT}/v1"
+say "    export ROCBUDAI_OPENAI_BASE=http://$(hostname -s):${RBAI_PORT}/v1"
 say "    cd <project-dir> && module load rocbudai"
 echo
 
 exec python3 -m atom.entrypoints.openai_server \
-    --model "${RBK_MODEL}" \
-    --served-model-name "${RBK_MODEL}" \
+    --model "${RBAI_MODEL}" \
+    --served-model-name "${RBAI_MODEL}" \
     --kv_cache_dtype fp8 \
-    -tp "${RBK_TP}" \
+    -tp "${RBAI_TP}" \
     --trust-remote-code \
-    --max-model-len "${RBK_MAXLEN}" \
+    --max-model-len "${RBAI_MAXLEN}" \
     --max-num-seqs 64 \
     --max-num-batched-tokens 16384 \
-    --gpu-memory-utilization "${RBK_GPU_UTIL}" \
+    --gpu-memory-utilization "${RBAI_GPU_UTIL}" \
     --block-size 128 \
-    "${RBK_PREFIX_ARG[@]}" \
-    --host "${RBK_HOST}" \
-    --port "${RBK_PORT}" \
+    "${RBAI_PREFIX_ARG[@]}" \
+    --host "${RBAI_HOST}" \
+    --port "${RBAI_PORT}" \
     --online_quant_config "${ONLINE_QUANT}" \
-    "${RBK_EFFORT_ARG[@]}" \
-    ${RBK_EXTRA}
+    "${RBAI_EFFORT_ARG[@]}" \
+    ${RBAI_EXTRA}

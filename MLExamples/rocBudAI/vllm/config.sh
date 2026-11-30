@@ -7,7 +7,7 @@
 # Model to serve: muse (default, Muse-Spark-Open) or lechonk (Mistral Large 4).
 # Selects the per-model defaults below and the rocbudai/<variant> module leaf.
 export VARIANT="${VARIANT:-muse}"
-export RBK_VARIANT="${RBK_VARIANT:-${VARIANT}}"   # passed through to the serve helper
+export RBAI_VARIANT="${RBAI_VARIANT:-${VARIANT}}"   # passed through to the serve helper
 
 # Model / hardware / cluster modules. SERVED_NAME = agent-facing name opencode
 # sends (--served-model-name); MODEL_HF is the HF checkpoint downloaded + served.

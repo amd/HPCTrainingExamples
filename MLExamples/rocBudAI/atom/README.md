@@ -221,7 +221,7 @@ If we build our own engine, `2-build-engine.sh` prints the two variables that
 point the serve command at it:
 
 ```bash
-RBK_ATOM_PYLIB="$ATOM_PYLIB" RBK_AITER="$AITER_DIR" "$SERVE"
+RBAI_ATOM_PYLIB="$ATOM_PYLIB" RBAI_AITER="$AITER_DIR" "$SERVE"
 ```
 
 The one rule that matters when porting: on `PYTHONPATH`, the AITER wheel must come
@@ -273,7 +273,7 @@ writes:
 | `ROCBUDAI_PREFIX_ROOT` (env) | shared parent dir for the default prefix (default `$HOME/opt/rocbudai`); the installer appends the `kimi` leaf |
 | `--gfx-arch ARCH` | profiling-target persona: `gfx90a`/`mi300x`/`gfx950`/`mi300a` (default `gfx950`) |
 | `--model NAME` | served model id (default `moonshotai/Kimi-K3`) |
-| `--context-limit N` | context window opencode advertises; keep equal to `RBK_MAXLEN` (default `131072`) |
+| `--context-limit N` | context window opencode advertises; keep equal to `RBAI_MAXLEN` (default `131072`) |
 | `--port N` | port the ATOM server listens on (default `8000`) |
 | `--partition P` | Slurm partition for node auto-detect + `rocbudai-submit` (default `mi355x`) |
 | `--rocm-module M` | ROCm module the modulefile loads (default `rocm/7.2.2`) |
@@ -290,24 +290,25 @@ serve knobs are read by `rocbudai-serve-kimi`:
 
 | Variable | Meaning |
 | --- | --- |
-| `RBK_MODEL` | model to serve (default `moonshotai/Kimi-K3`) |
-| `RBK_PORT` | server port (default `8000`) |
-| `RBK_TP` | tensor-parallel degree (default `8`, the whole node) |
-| `RBK_MAXLEN` | context window, `--max-model-len` (default `131072`; Kimi-K3 supports up to 1048576) |
-| `RBK_REASONING_EFFORT` | server-wide default thinking effort `low`\|`high`\|`max` (default `high`; see [Turnaround](#turnaround)) |
-| `RBK_PREFIX_CACHING` | reuse the KV of a shared prompt prefix across turns (default `1`; see [Turnaround](#turnaround)) |
-| `RBK_GPU_UTIL` | `--gpu-memory-utilization` (default `0.93`) |
-| `RBK_HF_HOME` | weights cache (default the shared `hf-cache`) |
-| `RBK_ATOM_PYLIB` | ATOM layer dir, for a private build |
-| `RBK_AITER` | AITER wheel layer dir, for a private build |
-| `RBK_EXTRA` | extra args appended to the server command |
+| `RBAI_MODEL` | model to serve (default `moonshotai/Kimi-K3`) |
+| `RBAI_PORT` | server port (default `8000`) |
+| `RBAI_HOST` | bind address (default `0.0.0.0` so the login-node agent can reach it; `127.0.0.1` for local-only) |
+| `RBAI_TP` | tensor-parallel degree (default `8`, the whole node) |
+| `RBAI_MAXLEN` | context window, `--max-model-len` (default `131072`; Kimi-K3 supports up to 1048576) |
+| `RBAI_REASONING_EFFORT` | server-wide default thinking effort `low`\|`high`\|`max` (default `high`; see [Turnaround](#turnaround)) |
+| `RBAI_PREFIX_CACHING` | reuse the KV of a shared prompt prefix across turns (default `1`; see [Turnaround](#turnaround)) |
+| `RBAI_GPU_UTIL` | `--gpu-memory-utilization` (default `0.93`) |
+| `RBAI_HF_HOME` | weights cache (default the shared `hf-cache`) |
+| `RBAI_ATOM_PYLIB` | ATOM layer dir, for a private build |
+| `RBAI_AITER` | AITER wheel layer dir, for a private build |
+| `RBAI_EXTRA` | extra args appended to the server command |
 
 The agent side is driven by the module; the two that a user might override are:
 
 | Variable | Meaning |
 | --- | --- |
 | `ROCBUDAI_OPENAI_BASE` | pin a fixed endpoint and skip node auto-detection (a loopback value is ignored) |
-| `ROCBUDAI_CONTEXT_LIMIT` | context window opencode advertises; keep it equal to `RBK_MAXLEN` |
+| `ROCBUDAI_CONTEXT_LIMIT` | context window opencode advertises; keep it equal to `RBAI_MAXLEN` |
 
 ## Turnaround
 
@@ -320,13 +321,13 @@ interactive coding/profiling. Decode throughput itself is healthy (warm TTFT
 ~0.2 s, ~65 tok/s single-stream, all 8 GPUs saturated during generation); the
 turnaround is almost entirely reasoning-token volume.
 
-The serve command therefore defaults the whole server to `RBK_REASONING_EFFORT=high`
+The serve command therefore defaults the whole server to `RBAI_REASONING_EFFORT=high`
 (passed as `--default-chat-template-kwargs '{"thinking_effort":"high"}'`, which
 every request inherits unless the client sends its own `reasoning_effort`). Set it
 to `low` for the snappiest turns or `max` to restore the model's benchmark setting:
 
 ```bash
-RBK_REASONING_EFFORT=low rocbudai-serve-kimi
+RBAI_REASONING_EFFORT=low rocbudai-serve-kimi
 ```
 
 A client can also override per request by sending a top-level `reasoning_effort`
@@ -334,11 +335,11 @@ field; `"none"` disables thinking entirely for that request.
 
 The other half of turnaround is prefill. Each agent turn resends a large stable
 prefix (the persona, the no-GPU addendum, and the growing conversation history),
-so the serve command enables prefix caching (`RBK_PREFIX_CACHING=1`, ATOM's
+so the serve command enables prefix caching (`RBAI_PREFIX_CACHING=1`, ATOM's
 default): the KV of that shared prefix is reused across turns and only the new
 tokens are prefilled, cutting per-turn prefill from several seconds (measured
 ~4.5 s at ~50k tokens without it) to near zero. Decode itself is ~65 tok/s with
-all 8 GPUs saturated. Set `RBK_PREFIX_CACHING=0` to disable.
+all 8 GPUs saturated. Set `RBAI_PREFIX_CACHING=0` to disable.
 
 ## Troubleshooting
 

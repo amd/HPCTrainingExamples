@@ -46,13 +46,13 @@ VARIANT=lechonk source ./config.sh         # muse is the default when unset
 
 > **Le Chonk** serves the FP8 checkpoint with its routed experts re-quantized to
 > MXFP4 at load, on AITER kernels; vLLM picks the sparse MLA attention backend, so
-> leave `RBK_ATTN_BACKEND` empty. AMD also publishes a Quark MXFP4 export
+> leave `RBAI_ATTN_BACKEND` empty. AMD also publishes a Quark MXFP4 export
 > (`amd/Mistral-Large-4-1T-A52B-Quark-MXFP4`); the NVFP4 export is NVIDIA-only. It
 > needs its own engine: `config.sh` builds `vllm/0.34.0-pt2.14.1` from a vLLM
 > `main` commit with Mistral Large 4 support
 > ([vllm#64534](https://github.com/vllm-project/vllm/pull/64534)) and its ROCm fix
 > ([vllm#67984](https://github.com/vllm-project/vllm/pull/67984)). DSpark at TP8 is
-> not yet validated on ROCm, so `lechonk` keeps it off; use `RBK_TP=4 RBK_DSPARK=1`
+> not yet validated on ROCm, so `lechonk` keeps it off; use `RBAI_TP=4 RBAI_DSPARK=1`
 > for the validated TP4 path. A cold start takes about 30 minutes.
 
 ## Requirements and setup time
@@ -127,7 +127,7 @@ It advertises the model under a short served name (`--served-model-name`, defaul
 
 The recipe serves at `--max-model-len 131072` rather than vLLM's smaller default,
 because the rocBudAI persona alone is ~28k tokens; the larger window leaves working
-room for the report, code, and conversation. The window is a knob (`RBK_MAXLEN` /
+room for the report, code, and conversation. The window is a knob (`RBAI_MAXLEN` /
 `--context-limit`), traded against concurrency.
 
 The two halves meet on `module load`. The module reads the user's live Slurm
@@ -299,7 +299,7 @@ writes:
 | `ROCBUDAI_PREFIX_ROOT` (env) | shared parent dir for the default prefix (default `$HOME/opt/rocbudai`); the installer appends the variant leaf |
 | `--gfx-arch ARCH` | profiling-target persona: `gfx90a`/`mi300x`/`gfx950`/`mi300a` (default `gfx950`) |
 | `--model NAME` | agent-facing served model id (default per variant, e.g. `musespark`) |
-| `--context-limit N` | context window opencode advertises; keep equal to `RBK_MAXLEN` (default `131072`) |
+| `--context-limit N` | context window opencode advertises; keep equal to `RBAI_MAXLEN` (default `131072`) |
 | `--port N` | port the vLLM server listens on (default `8000`) |
 | `--partition P` | Slurm partition for node auto-detect + `rocbudai-submit` (default `mi355x`) |
 | `--rocm-module M` | ROCm module the modulefile loads (default `rocm/7.2.2`) |
@@ -318,32 +318,33 @@ default is listed too:
 
 | Variable | Meaning |
 | --- | --- |
-| `RBK_VARIANT` | which variant's defaults to apply (`muse` or `lechonk`; set by `config.sh`) |
-| `RBK_MODEL` | HF checkpoint to serve (muse `amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4`, lechonk `mistralai/Mistral-Large-4-1T-A52B`) |
-| `RBK_SERVED_NAME` | agent-facing model id (muse `musespark`, lechonk `lechonk`) |
-| `RBK_PORT` | server port (default `8000`) |
-| `RBK_TP` | tensor-parallel degree (default `8`, the whole node) |
-| `RBK_EP` | expert parallel: `1` for throughput beyond ~32 concurrent, `0` for lowest latency (default `0`) |
-| `RBK_DSPARK` | DSpark speculative decoding (muse `1`, lechonk `0`; see [Turnaround](#turnaround)) |
-| `RBK_DSPARK_MODEL` | draft model (muse `Inferact/Muse-Spark-Open-DSpark`; lechonk's is bundled, leave empty) |
-| `RBK_ATTN_BACKEND` | vLLM `--attention-backend` (muse `ROCM_AITER_FA`; lechonk empty, so vLLM picks) |
-| `RBK_MAXLEN` | context window, `--max-model-len` (default `131072`) |
-| `RBK_MAXSEQS` | `--max-num-seqs` (default `8`; raise with a lower context) |
-| `RBK_REASONING_EFFORT` | server-wide default reasoning effort for muse (default `high`; lechonk keeps the model's own default; see [Turnaround](#turnaround)) |
-| `RBK_REASONING_PARSER` / `RBK_TOOL_PARSER` | vLLM parsers (muse `muse`, lechonk `mistral`) |
-| `RBK_GPU_UTIL` | `--gpu-memory-utilization` (default `0.90`) |
-| `RBK_HF_HOME` | weights cache (default the shared `hf-cache`) |
-| `RBK_USE_AITER` | AITER kernels on (default `1`, required by both variants; sets both `VLLM_ROCM_USE_AITER` and `VLLM_ROCM_USE_AITER_MOE`) |
+| `RBAI_VARIANT` | which variant's defaults to apply (`muse` or `lechonk`; set by `config.sh`) |
+| `RBAI_MODEL` | HF checkpoint to serve (muse `amd/Muse-Spark-Open-816B-A42B-Quark-MXFP4`, lechonk `mistralai/Mistral-Large-4-1T-A52B`) |
+| `RBAI_SERVED_NAME` | agent-facing model id (muse `musespark`, lechonk `lechonk`) |
+| `RBAI_PORT` | server port (default `8000`) |
+| `RBAI_HOST` | bind address (default `0.0.0.0` so the login-node agent can reach it; `127.0.0.1` for local-only) |
+| `RBAI_TP` | tensor-parallel degree (default `8`, the whole node) |
+| `RBAI_EP` | expert parallel: `1` for throughput beyond ~32 concurrent, `0` for lowest latency (default `0`) |
+| `RBAI_DSPARK` | DSpark speculative decoding (muse `1`, lechonk `0`; see [Turnaround](#turnaround)) |
+| `RBAI_DSPARK_MODEL` | draft model (muse `Inferact/Muse-Spark-Open-DSpark`; lechonk's is bundled, leave empty) |
+| `RBAI_ATTN_BACKEND` | vLLM `--attention-backend` (muse `ROCM_AITER_FA`; lechonk empty, so vLLM picks) |
+| `RBAI_MAXLEN` | context window, `--max-model-len` (default `131072`) |
+| `RBAI_MAXSEQS` | `--max-num-seqs` (default `8`; raise with a lower context) |
+| `RBAI_REASONING_EFFORT` | server-wide default reasoning effort for muse (default `high`; lechonk keeps the model's own default; see [Turnaround](#turnaround)) |
+| `RBAI_REASONING_PARSER` / `RBAI_TOOL_PARSER` | vLLM parsers (muse `muse`, lechonk `mistral`) |
+| `RBAI_GPU_UTIL` | `--gpu-memory-utilization` (default `0.90`) |
+| `RBAI_HF_HOME` | weights cache (default the shared `hf-cache`) |
+| `RBAI_USE_AITER` | AITER kernels on (default `1`, required by both variants; sets both `VLLM_ROCM_USE_AITER` and `VLLM_ROCM_USE_AITER_MOE`) |
 | `VLLM_MODULE` | Lmod `vllm/<ver>` module the serve helper loads (muse `vllm/0.32.1-pt2.14.1`, lechonk `vllm/0.34.0-pt2.14.1`) |
 | `VLLM_MODULEPATH` | dir to `module use` before loading `VLLM_MODULE` |
-| `RBK_EXTRA` | extra args appended to the server command |
+| `RBAI_EXTRA` | extra args appended to the server command |
 
 The agent side is driven by the module; the two that a user might override are:
 
 | Variable | Meaning |
 | --- | --- |
 | `ROCBUDAI_OPENAI_BASE` | pin a fixed endpoint and skip node auto-detection (a loopback value is ignored) |
-| `ROCBUDAI_CONTEXT_LIMIT` | context window opencode advertises; keep it equal to `RBK_MAXLEN` |
+| `ROCBUDAI_CONTEXT_LIMIT` | context window opencode advertises; keep it equal to `RBAI_MAXLEN` |
 
 ## Turnaround
 
@@ -351,12 +352,12 @@ Both models are reasoning models: they emit hidden reasoning before the answer.
 Muse-Spark-Open reads `reasoning_effort` as `minimal|low|medium|high|xhigh` (the
 chat template's own default is `medium`); Le Chonk takes `low|medium|high` and
 defaults to `high`. For muse the serve command pins the whole server to
-`RBK_REASONING_EFFORT=high` for quality with faster turnaround (a client's own
+`RBAI_REASONING_EFFORT=high` for quality with faster turnaround (a client's own
 `reasoning_effort` still wins per request). Set it to `low` for the snappiest
 turns, or `xhigh` for the deepest reasoning:
 
 ```bash
-RBK_REASONING_EFFORT=low rocbudai-serve-vllm
+RBAI_REASONING_EFFORT=low rocbudai-serve-vllm
 ```
 
 Muse reads `reasoning_effort` as a **chat-template kwarg**, so the server-wide
@@ -365,13 +366,13 @@ default is applied with `--default-chat-template-kwargs '{"reasoning_effort":"..
 into every request, and a per-request `chat_template_kwargs.reasoning_effort` wins.
 
 For Muse-Spark-Open the throughput lever is **DSpark speculative decoding**
-(`RBK_DSPARK=1`, with the draft model `Inferact/Muse-Spark-Open-DSpark`): the draft
+(`RBAI_DSPARK=1`, with the draft model `Inferact/Muse-Spark-Open-DSpark`): the draft
 proposes tokens the target verifies in a batch, which AMD measured at up to +72%
-single-stream over plain TP8. It is on by default for muse; set `RBK_DSPARK=0` to
+single-stream over plain TP8. It is on by default for muse; set `RBAI_DSPARK=0` to
 disable. Note AMD validated DSpark at `--max-model-len 32768` and the long-context
 window separately; if the merged build errors with DSpark at `131072`, lower
-`RBK_MAXLEN` or set `RBK_DSPARK=0`. For many concurrent users, enable expert
-parallelism instead (`RBK_EP=1`), which trades a little single-request latency for
+`RBAI_MAXLEN` or set `RBAI_DSPARK=0`. For many concurrent users, enable expert
+parallelism instead (`RBAI_EP=1`), which trades a little single-request latency for
 throughput beyond ~32 concurrent requests. Prefix caching is intentionally **off**
 in this recipe (`--no-enable-prefix-caching --enable-chunked-prefill`).
 
@@ -390,8 +391,8 @@ in this recipe (`--no-enable-prefix-caching --enable-chunked-prefill`).
   the installed `vllm/env_override.py`).
 - `NotImplementedError: MuseSpark1x MXFP4 on ROCm requires the AITER_MXFP4_MXFP4
   backend; got EMULATION`: AITER MoE is off. The serve command forces it on via
-  `RBK_USE_AITER=1` (which sets both `VLLM_ROCM_USE_AITER` and
-  `VLLM_ROCM_USE_AITER_MOE`); make sure you did not set `RBK_USE_AITER=0`.
+  `RBAI_USE_AITER=1` (which sets both `VLLM_ROCM_USE_AITER` and
+  `VLLM_ROCM_USE_AITER_MOE`); make sure you did not set `RBAI_USE_AITER=0`.
 - `FileNotFoundError: VLLM_RUST_FRONTEND_PATH=auto but the vllm-rs binary was not
   found`: this from-source build does not compile the optional Rust frontend. The
   serve command uses the Python frontend (`VLLM_USE_RUST_FRONTEND=0`); only set it

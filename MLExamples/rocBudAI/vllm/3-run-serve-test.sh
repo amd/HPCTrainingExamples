@@ -15,7 +15,7 @@ cat > "${SB}" <<EOF
 #SBATCH --output=${LOGDIR}/${VARIANT}-serve-test-%j.log
 set -uo pipefail
 LOG=${LOGDIR}/${VARIANT}-server-\${SLURM_JOB_ID}.log
-RBK_VARIANT="${RBK_VARIANT}" VLLM_MODULE="${VLLM_MODULE}" VLLM_MODULEPATH="${VLLM_MODULEPATH}" RBK_HF_HOME="${HF_HOME}" \
+RBAI_VARIANT="${RBAI_VARIANT}" VLLM_MODULE="${VLLM_MODULE}" VLLM_MODULEPATH="${VLLM_MODULEPATH}" RBAI_HF_HOME="${HF_HOME}" \
     "${SERVE}" > "\${LOG}" 2>&1 &
 SPID=\$!
 echo "waiting for /v1/models (up to ~60 min for load+graph capture)..."
