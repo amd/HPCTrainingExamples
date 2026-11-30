@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Download Muse-Spark-Open (~510 GB MXFP4) + the DSpark draft into a shared HF
-# cache via a SLURM batch job, so the login node is never hogged. Skip if reusing
-# the shared cache. ./1-download-muse.sh
+# Download the selected model's weights (and, for muse, the DSpark draft) into a
+# shared HF cache via a SLURM batch job, so the login node is never hogged. The
+# model is chosen by VARIANT in config.sh (muse by default, or lechonk). Skip if
+# reusing the shared cache. ./1-download-vllm.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./config.sh
@@ -25,16 +26,22 @@ if [[ ! -x "${DLVENV}/bin/hf" ]]; then
     "${DLVENV}/bin/pip" install -q --upgrade pip "huggingface_hub>=2.2" hf_transfer
 fi
 
-echo "### submit CPU-only download job (checkpoint + DSpark draft) ###"
-SB="${BASE}/download-muse.sbatch"
+# The DSpark draft is only used by the muse variant; download it only when set.
+_dspark_line=""
+if [[ -n "${DSPARK_MODEL}" ]]; then
+    _dspark_line="\"\${DLVENV}/bin/hf\" download \"${DSPARK_MODEL}\" --max-workers 16  # speculative-decoding draft"
+fi
+
+echo "### submit CPU-only download job (${VARIANT}: ${MODEL_HF}) ###"
+SB="${BASE}/download-${VARIANT}.sbatch"
 cat > "${SB}" <<EOF
 #!/usr/bin/env bash
-#SBATCH --job-name=dl-muse-spark
+#SBATCH --job-name=dl-${VARIANT}
 #SBATCH --partition=${SLURM_PARTITION}
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G
 #SBATCH --time=08:00:00
-#SBATCH --output=${LOGDIR}/dl-muse-spark-%j.log
+#SBATCH --output=${LOGDIR}/dl-${VARIANT}-%j.log
 set -euo pipefail
 umask 022                                   # world-readable for reuse
 # These checkpoints are served via HF Xet; HF_XET_HIGH_PERFORMANCE enables the
@@ -42,8 +49,8 @@ umask 022                                   # world-readable for reuse
 # but kept for non-Xet files / older hub versions).
 export HF_HOME=${HF_HOME} HF_XET_HIGH_PERFORMANCE=1 HF_HUB_ENABLE_HF_TRANSFER=1
 "${DLVENV}/bin/hf" download "${MODEL_HF}" --max-workers 16      # resumable
-"${DLVENV}/bin/hf" download "${DSPARK_MODEL}" --max-workers 16  # DSpark draft
+${_dspark_line}
 chmod -R a+rX "${HF_HOME}" || true
 EOF
 sbatch "${SB}"
-echo "Watch:  squeue -u \$USER   /   tail -f ${LOGDIR}/dl-muse-spark-*.log"
+echo "Watch:  squeue -u \$USER   /   tail -f ${LOGDIR}/dl-${VARIANT}-*.log"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a muse-capable vLLM (+ AITER) from source at the merge commit — no
+# Build a model-capable vLLM (+ AITER) from source at a pinned commit — no
 # container, no prebuilt wheel (upstream ROCm wheels bundle their own torch and
 # lack a muse-capable torch-2.14 build). Wraps AMD's HPCTrainingDock vllm_setup.sh,
 # which compiles vLLM against a `pytorch` Lmod module, builds AITER from source, and
@@ -29,7 +29,7 @@ chmod +x "${SETUP}"
 # hand that local repo to the builder via file:// + --vllm-ref <branch>. GitHub
 # allows fetching by SHA, so this works for commits, branches and tags alike.
 PIN="${BASE}/vllm-pin"
-PIN_BRANCH="muse-pin"
+PIN_BRANCH="vllm-pin"
 echo "### pin vLLM @ ${VLLM_BUILD_REF} (local branch ${PIN_BRANCH}) ###"
 rm -rf "${PIN}"
 git init -q "${PIN}"
@@ -40,7 +40,7 @@ echo "pinned $(git -C "${PIN}" rev-parse --short "${PIN_BRANCH}")"
 
 # ── Invoke AMD's builder ──────────────────────────────────────────────────────
 # --install-path/--module-path point under /shared so the builder's write-probe
-# drops sudo; --vllm-repo file://PIN + --vllm-ref muse-pin gives the exact commit;
+# drops sudo; --vllm-repo file://PIN + --vllm-ref vllm-pin gives the exact commit;
 # --vllm-version bypasses the torch->vLLM auto-derive gate (its table has no torch
 # 2.14 mapping) and labels the install dir + module; AITER is built from source,
 # pinned to AITER_RELEASE_TAG. The builder NOOPs (rc 43) if already built and skips

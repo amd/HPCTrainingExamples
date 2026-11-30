@@ -47,8 +47,9 @@ bound by your site's bandwidth. The first agent turn arrives shortly after
 binaries. It uses the ollama on `PATH`, or downloads the pinned release into the
 prefix when there is none. An ollama too old for Laguna (see
 [Requirements and setup time](#requirements-and-setup-time)) stops the install
-unless we pass `--download-ollama`. Finally it writes a `rocbudai/ollama`
-modulefile (Lmod or Tcl) under the install prefix.
+unless we pass `--download-ollama`. Finally it writes a `rocbudai/laguna`
+modulefile (Lmod or Tcl) under the install prefix, named for the model it loads
+(override the leaf with `--variant`).
 
 The patch adds a user mode, keyed on `ROCBUDAI_USER_MODE=1`, which the modulefile
 sets. In user mode the launcher skips the Slurm, partition and allow-list gates.
@@ -81,7 +82,7 @@ the topology helper assigns to the model:
 
 ```bash
 module use $HOME/rocbudai-ollama/modulefiles
-module load rocbudai/ollama
+module load rocbudai/laguna
 ( d=$(bash "$ROCBUDAI_ROOT/libexec/rocbudai-detect-topology.sh" | sed -n 's/^ROCBUDAI_LLM_DEVICES=//p')
   [ -n "$d" ] && export ROCR_VISIBLE_DEVICES=$d
   exec ollama serve ) > ~/ollama-rocbudai.log 2>&1 &
@@ -107,7 +108,7 @@ rocbudai
 ```
 
 
-**NOTE**: loading `rocbudai/ollama` only sets the environment; `rocbudai` then starts the
+**NOTE**: loading `rocbudai/laguna` only sets the environment; `rocbudai` then starts the
 agent. Session resume and session files work the same as in every recipe (see
 [What every recipe shares](../README.md#what-every-recipe-shares)). When we are
 done, we stop the daemon with `pkill -u $USER -x ollama`, which also releases its

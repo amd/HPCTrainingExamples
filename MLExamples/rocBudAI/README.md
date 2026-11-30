@@ -42,12 +42,12 @@ documents only what is unique to it.
   For the Kimi K3 model to fit in one node, we need MI355X. The model runs on a compute node
   and the agent on the login node, so like `aim-engine` it needs no local GPU, but model, weights and agent
   all stay on one HPC system.
-- [`muse`](muse/README.md): runs the agent against a frontier model
-  (Muse-Spark-Open) served on a cluster by mainline
-  [vLLM](https://github.com/vllm-project/vllm) built from source on an MI355X node.
-  Like `atom` the model runs on a compute node and the agent on the login node with
-  no local GPU, and model, weights and agent all stay on one HPC system; it differs
-  in the serving engine.
+- [`vllm`](vllm/README.md): runs the agent against a frontier model served on a
+  cluster by mainline [vLLM](https://github.com/vllm-project/vllm) built from source
+  on an MI355X node. A single `--variant` switch picks the model — Muse-Spark-Open
+  (default) or Le Chonk (Mistral Large 4 OSS). Like `atom` the model runs on a
+  compute node and the agent on the login node with no local GPU, and model, weights
+  and agent all stay on one HPC system; it differs in the serving engine.
 
 Note that the recipes above could be modified so that the agent is setup to run on a user's laptop
 and then can ssh into a cluster and submit jobs from there. For simplicity, this is not what currently

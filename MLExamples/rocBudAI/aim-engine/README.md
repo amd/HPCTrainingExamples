@@ -85,7 +85,9 @@ rather than a public LoadBalancer or NodePort.
 
 ## Quick start
 
-Install once, then `module load rocbudai` from any project directory.
+Install once, then `module load rocbudai/gpt-oss` from any project directory. The
+module leaf is named for the served model (default `gpt-oss`; override with
+`--variant`).
 
 **Step 1: authenticate `kubectl`** (skip if you use `--endpoint`). The launcher
 port-forwards to the predictor, so `kubectl` must be pointed at the cluster and logged
@@ -125,7 +127,7 @@ The installer prints the lines that finish setup:
 ```bash
 module use $HOME/rocbudai-aim/modulefiles
 cd <your-project-dir>          # the code you want rocBudAI to profile
-module load rocbudai
+module load rocbudai/gpt-oss
 ```
 
 Loading the module launches the TUI as every recipe does (see

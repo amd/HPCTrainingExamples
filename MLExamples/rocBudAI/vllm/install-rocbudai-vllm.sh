@@ -3,9 +3,10 @@
 # Use of this source code is governed by an MIT-style license that can be
 # found in the LICENSE file or at https://opensource.org/licenses/MIT.
 #
-# install-rocbudai-muse.sh — install rocBudAI as a thin client of a
-# Muse-Spark-Open model served locally by mainline vLLM (OpenAI-compatible) on an
-# MI355X (gfx950) node. It clones rocBudAI at a pinned ref, applies the vLLM
+# install-rocbudai-vllm.sh — install rocBudAI as a thin client of a model served
+# locally by mainline vLLM (OpenAI-compatible) on an MI355X (gfx950) node:
+# Muse-Spark-Open (default) or Mistral Large 4 / Le Chonk (--variant lechonk). It
+# clones rocBudAI at a pinned ref, applies the vLLM
 # backend patch, drops in the no-GPU addendum and the serve helper, and writes a
 # modulefile (Lmod .lua or classic Tcl, auto-detected from the host's module
 # system) so users get the stock `module load rocbudai` experience.
@@ -20,15 +21,15 @@
 # opencode provider config, and the no-GPU override come from the patch.
 #
 # NOTE: this installs the AGENT (client) side. Build the vLLM engine + download
-# the weights first with the sibling kit scripts (1-download-muse.sh,
+# the weights first with the sibling kit scripts (1-download-vllm.sh,
 # 2-build-engine.sh); see README.md.
 
 set -euo pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-PATCH="${SELF_DIR}/patches/rocbudai-muse.patch"
+PATCH="${SELF_DIR}/patches/rocbudai-vllm.patch"
 ADDENDUM="${SELF_DIR}/no-gpu-addendum.md"
-SERVE_SRC="${SELF_DIR}/rocbudai-serve-muse.sh"
+SERVE_SRC="${SELF_DIR}/rocbudai-serve-vllm.sh"
 
 # Pinned rocBudAI commit the patch is authored against. Override with
 # --rocbudai-ref (a clean apply is required, so only move this when the patch
@@ -36,12 +37,16 @@ SERVE_SRC="${SELF_DIR}/rocbudai-serve-muse.sh"
 ROCBUDAI_REPO_URL="https://github.com/AMD-HPC/rocBudAI.git"
 ROCBUDAI_REF="5d695c8917f08f50716fab50ad5e2ed1ee264836"
 
-# Install root. Defaults to <ROCBUDAI_PREFIX_ROOT>/muse so sibling variants
-# (kimi, muse, ...) share one parent dir; override the base at install time with
-# the ROCBUDAI_PREFIX_ROOT env var, or the whole path with --prefix.
-PREFIX="${ROCBUDAI_PREFIX_ROOT:-${HOME}/opt/rocbudai}/muse"
+# Install root. Defaults to <ROCBUDAI_PREFIX_ROOT>/<variant> so sibling variants
+# (kimi, muse, lechonk, ...) share one parent dir; override the base at install
+# time with the ROCBUDAI_PREFIX_ROOT env var, or the whole path with --prefix.
+# Module leaf: the rocbudai/<variant> module this install writes, named for the
+# served model: muse (Muse-Spark-Open) or lechonk (Mistral Large 4 / Le Chonk)
+# (override with --variant or the ROCBUDAI_MODULE_VARIANT env var).
+VARIANT="${ROCBUDAI_MODULE_VARIANT:-muse}"
+PREFIX=""   # resolved after arg parse so --variant feeds the default path
 GFX_ARCH="gfx950"
-MODEL="musespark"                       # agent-facing served model id
+MODEL=""                                # agent-facing served model id (empty = per-variant default)
 CONTEXT_LIMIT="131072"
 PORT="8000"
 PARTITION="mi355x"
@@ -63,21 +68,25 @@ else
     C_TAG=''; C_HEAD=''; C_ERR=''; C_OFF=''
 fi
 
-err()  { echo -e "${C_ERR}[install-rocbudai-muse] error:${C_OFF} $*" >&2; }
-info() { echo -e "${C_TAG}[install-rocbudai-muse]${C_OFF} $*"; }
+err()  { echo -e "${C_ERR}[install-rocbudai-vllm] error:${C_OFF} $*" >&2; }
+info() { echo -e "${C_TAG}[install-rocbudai-vllm]${C_OFF} $*"; }
 head() { echo -e "${C_HEAD}$*${C_OFF}"; }
 run()  { if [[ $DRY_RUN -eq 1 ]]; then echo "  + $*"; else "$@"; fi; }
 
 usage() {
     cat <<EOF
-Usage: install-rocbudai-muse.sh [options]
+Usage: install-rocbudai-vllm.sh [options]
 
 Client (agent):
-  --prefix DIR          install root (default: \${ROCBUDAI_PREFIX_ROOT:-\$HOME/opt/rocbudai}/muse;
+  --variant NAME        rocbudai/<variant> module leaf, named for the served model:
+                        muse (Muse-Spark-Open) or lechonk (Mistral Large 4 / Le Chonk)
+                        (default: ${VARIANT}).
+  --prefix DIR          install root (default: \${ROCBUDAI_PREFIX_ROOT:-\$HOME/opt/rocbudai}/<variant>;
                         set ROCBUDAI_PREFIX_ROOT to relocate the shared parent).
   --gfx-arch ARCH       profiling-target persona to pin: gfx90a | mi300x | gfx950
                         | mi300a (default: gfx950, this being an MI355X recipe).
-  --model NAME          agent-facing served model id (default: ${MODEL}).
+  --model NAME          agent-facing served model id (default: per --variant,
+                        musespark for muse, lechonk for lechonk).
   --context-limit N     context window opencode advertises; must match the
                         server's --max-model-len / RBK_MAXLEN (default: ${CONTEXT_LIMIT}).
   --port N              port the vLLM server listens on (default: ${PORT}).
@@ -93,9 +102,9 @@ Client (agent):
   --dry-run             print actions without changing anything.
   --help                this message.
 
-Engine (serve helper defaults, baked into \${PREFIX}/bin/rocbudai-serve-muse):
+Engine (serve helper defaults, baked into \${PREFIX}/bin/rocbudai-serve-vllm):
   --hf-home DIR         shared HF weights cache (also baked as module HF_HOME).
-  --vllm-module NAME    muse-capable vLLM Lmod module (from 2-build-engine.sh).
+  --vllm-module NAME    model-capable vLLM Lmod module (from 2-build-engine.sh).
   --vllm-modulepath DIR 'module use' dir holding vllm/<token> (from 2-build-engine.sh).
 EOF
 }
@@ -104,6 +113,7 @@ need() { [[ $# -ge 2 && -n "$2" ]] || { err "$1 requires a value"; exit 2; }; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --variant)       need "$@"; VARIANT="$2"; shift 2 ;;
         --prefix)        need "$@"; PREFIX="$2"; shift 2 ;;
         --gfx-arch)      need "$@"; GFX_ARCH="$2"; shift 2 ;;
         --model)         need "$@"; MODEL="$2"; shift 2 ;;
@@ -124,6 +134,15 @@ while [[ $# -gt 0 ]]; do
         *)               err "unknown argument: $1"; usage; exit 2 ;;
     esac
 done
+
+# Resolve per-variant defaults: served model id (if not set with --model) and the
+# install-prefix leaf (if not set with --prefix). The module leaf is ${VARIANT}.
+case "${VARIANT}" in
+    muse)    : "${MODEL:=musespark}" ;;
+    lechonk) : "${MODEL:=lechonk}" ;;
+    *) err "unsupported --variant '${VARIANT}' (use muse|lechonk)"; exit 2 ;;
+esac
+PREFIX="${PREFIX:-${ROCBUDAI_PREFIX_ROOT:-${HOME}/opt/rocbudai}/${VARIANT}}"
 
 # Resolve the persona to pin from the arch.
 case "${GFX_ARCH}" in
@@ -178,20 +197,21 @@ info "installing no-gpu addendum"
 run cp "${ADDENDUM}" "${PREFIX}/share/rocbudai/no-gpu-addendum.md"
 
 # Install the serve helper and bake any engine-path overrides into its defaults.
-info "installing serve helper (bin/rocbudai-serve-muse)"
+info "installing serve helper (bin/rocbudai-serve-vllm)"
 if [[ $DRY_RUN -eq 0 ]]; then
-    cp "${SERVE_SRC}" "${PREFIX}/bin/rocbudai-serve-muse"
-    chmod 0755 "${PREFIX}/bin/rocbudai-serve-muse"
+    cp "${SERVE_SRC}" "${PREFIX}/bin/rocbudai-serve-vllm"
+    chmod 0755 "${PREFIX}/bin/rocbudai-serve-vllm"
     # RBK_-prefixed serve vars (e.g. RBK_HF_HOME). Anchored `.*$` so defaults that
     # contain ${USER} (which has a literal '}') are matched in full.
-    _sed_serve() { sed -i -E "s|^(RBK_$1=\"\\\$\\{RBK_$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-muse"; }
+    _sed_serve() { sed -i -E "s|^(RBK_$1=\"\\\$\\{RBK_$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-vllm"; }
     # Bare serve vars (VLLM_MODULE / VLLM_MODULEPATH, matching the atom recipe).
-    _sed_serve_bare() { sed -i -E "s|^($1=\"\\\$\\{$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-muse"; }
+    _sed_serve_bare() { sed -i -E "s|^($1=\"\\\$\\{$1:-).*(\\}\")\$|\\1$2\\2|" "${PREFIX}/bin/rocbudai-serve-vllm"; }
+    _sed_serve VARIANT "${VARIANT}"   # bake the chosen model so the helper serves it by default
     [[ -n "${HF_HOME_DIR}"         ]] && _sed_serve HF_HOME "${HF_HOME_DIR}"
     [[ -n "${VLLM_MODULE_OVR}"     ]] && _sed_serve_bare VLLM_MODULE "${VLLM_MODULE_OVR}"
     [[ -n "${VLLM_MODULEPATH_OVR}" ]] && _sed_serve_bare VLLM_MODULEPATH "${VLLM_MODULEPATH_OVR}"
 else
-    echo "  + cp ${SERVE_SRC} ${PREFIX}/bin/rocbudai-serve-muse (+ bake HF/VLLM_MODULE defaults)"
+    echo "  + cp ${SERVE_SRC} ${PREFIX}/bin/rocbudai-serve-vllm (+ bake HF/VLLM_MODULE defaults)"
 fi
 
 # Confirm the pinned persona exists in the tree.
@@ -226,14 +246,14 @@ if [[ -z "${MODULE_FLAVOR}" ]]; then
     fi
 fi
 case "${MODULE_FLAVOR}" in
-    lua) MODFILE="${MODDIR}/muse.lua" ;;
-    tcl) MODFILE="${MODDIR}/muse" ;;
+    lua) MODFILE="${MODDIR}/${VARIANT}.lua" ;;
+    tcl) MODFILE="${MODDIR}/${VARIANT}" ;;
     *)   err "invalid ROCBUDAI_MODULE_FLAVOR='${MODULE_FLAVOR}' (expected 'lua' or 'tcl')"; exit 1 ;;
 esac
 
 # Drop rocBudAI's stock modulefiles (the ollama-based rocbudai/dev, any
 # default-version markers, and the other-flavor file from a prior install) so
-# `module use` exposes only the one muse client we generate below.
+# `module use` exposes only the one vllm client we generate below.
 if [[ -d "${MODDIR}" ]]; then
     info "removing rocBudAI's stock modulefiles (keeping only rocbudai/$(basename "${MODFILE}"))"
     run find "${MODDIR}" -mindepth 1 -maxdepth 1 ! -name "$(basename "${MODFILE}")" -exec rm -rf {} +
@@ -252,33 +272,33 @@ SALLOC="salloc -p ${PARTITION} --exclusive --gres=gpu:amd_instinct_mi355_oam:8 -
 
 if [[ "${MODULE_FLAVOR}" == "lua" ]]; then
     cat > "${MODFILE}" <<EOF
--- rocbudai/muse — rocBudAI over Muse-Spark-Open served by vLLM (generated by install-rocbudai-muse.sh)
+-- rocbudai/${VARIANT} — rocBudAI over ${MODEL} served by vLLM (generated by install-rocbudai-vllm.sh)
 -- The model runs on a compute node; the agent (OpenCode TUI) runs wherever this
 -- module is loaded (normally a LOGIN node). On load it finds the compute node of
 -- your live Slurm allocation and points the agent there; with no allocation it
 -- errors out. On an interactive TTY it auto-launches the TUI.
 
 help([[
-rocBudAI — AMD GPU profiling/optimisation AI assistant (Muse-Spark-Open on vLLM / MI355X).
+rocBudAI — AMD GPU profiling/optimisation AI assistant (${MODEL} on vLLM / MI355X).
 
 Workflow (model on a compute node, agent on the login node):
 
-  # 1. In a compute-node allocation, start the Muse-Spark server (full path: the
+  # 1. In a compute-node allocation, start the vLLM server (full path: the
   #    module is NOT loaded on the compute node):
   ${SALLOC}
-  ${PREFIX}/bin/rocbudai-serve-muse   # wait for "Application startup complete"
+  ${PREFIX}/bin/rocbudai-serve-vllm   # wait for "Application startup complete"
 
   # 2. Back on the LOGIN node, just load — it finds your allocation's node:
   cd <project-dir>
-  module load rocbudai         # auto-points at the model and launches the TUI
+  module load rocbudai/${VARIANT}         # auto-points at the model and launches the TUI
 
 To override the auto-detected endpoint:  export ROCBUDAI_OPENAI_BASE=http://host:${PORT}/v1
 
 Project repo: https://github.com/AMD-HPC/rocBudAI
 ]])
 
-whatis("Name        : rocbudai (vLLM/Muse client)")
-whatis("Version     : muse (${MODEL} / vLLM / ${GFX_ARCH})")
+whatis("Name        : rocbudai (vLLM client)")
+whatis("Version     : ${VARIANT} (${MODEL} / vLLM / ${GFX_ARCH})")
 whatis("Description : AMD GPU profiling/optimisation AI assistant (OpenCode + vLLM)")
 whatis("URL         : https://github.com/AMD-HPC/rocBudAI")
 
@@ -305,7 +325,7 @@ setenv("ROCBUDAI_BACKEND", "vllm")
 setenv("ROCBUDAI_OPENAI_PROVIDER", "vllm")
 
 -- Context window opencode advertises for the model. Must match the server's
--- --max-model-len (rocbudai-serve-muse RBK_MAXLEN) so the agent does not compact
+-- --max-model-len (rocbudai-serve-vllm RBK_MAXLEN) so the agent does not compact
 -- early or overshoot and get a 400.
 if os.getenv("ROCBUDAI_CONTEXT_LIMIT") == nil or os.getenv("ROCBUDAI_CONTEXT_LIMIT") == "" then
     setenv("ROCBUDAI_CONTEXT_LIMIT", "${CONTEXT_LIMIT}")
@@ -323,7 +343,7 @@ EOF
     else
         cat >> "${MODFILE}" <<EOF
 
--- Point the agent at the Muse-Spark server. If the user set ROCBUDAI_OPENAI_BASE
+-- Point the agent at the vLLM server. If the user set ROCBUDAI_OPENAI_BASE
 -- to a real remote endpoint themselves, respect it. Otherwise (empty, a value we
 -- auto-set on a previous load, or a stale localhost default) auto-discover the
 -- compute node of their live Slurm allocation and build the endpoint. No
@@ -344,11 +364,11 @@ if mode() == "load" and not _manual then
     end
     if #nodes == 0 then
         LmodError("rocBudAI: no live Slurm allocation found — nothing to connect to.\n"
-            .. "Start the Muse-Spark server first (on a compute node; full path, the\n"
+            .. "Start the vLLM server first (on a compute node; full path, the\n"
             .. "module is not on PATH there):\n"
             .. "  ${SALLOC}\n"
-            .. "  ${PREFIX}/bin/rocbudai-serve-muse   # wait for 'Application startup complete'\n"
-            .. "then, back on the login node:  module load rocbudai\n")
+            .. "  ${PREFIX}/bin/rocbudai-serve-vllm   # wait for 'Application startup complete'\n"
+            .. "then, back on the login node:  module load rocbudai/${VARIANT}\n")
     elseif #nodes > 1 then
         LmodError("rocBudAI: you have allocations on multiple nodes ("
             .. table.concat(nodes, ", ") .. ").\n"
@@ -417,20 +437,20 @@ else
     # Classic Tcl environment-modules: same variables in Tcl idioms.
     cat > "${MODFILE}" <<EOF
 #%Module1.0
-## rocbudai/muse — rocBudAI over Muse-Spark-Open served by vLLM (generated by install-rocbudai-muse.sh)
+## rocbudai/${VARIANT} — rocBudAI over ${MODEL} served by vLLM (generated by install-rocbudai-vllm.sh)
 ## The model runs on a compute node; the agent runs wherever this module loads.
 
 proc ModulesHelp { } {
-    puts stderr {rocBudAI — AMD GPU profiling/optimisation AI assistant (Muse-Spark-Open on vLLM / MI355X).}
+    puts stderr {rocBudAI — AMD GPU profiling/optimisation AI assistant (${MODEL} on vLLM / MI355X).}
     puts stderr {}
     puts stderr {  # On a compute node, start the server (full path):}
     puts stderr {  ${SALLOC}}
-    puts stderr {  ${PREFIX}/bin/rocbudai-serve-muse}
+    puts stderr {  ${PREFIX}/bin/rocbudai-serve-vllm}
     puts stderr {  # Back on the login node:}
-    puts stderr {  cd <project-dir>; module load rocbudai}
+    puts stderr "  cd <project-dir>; module load rocbudai/${VARIANT}"
 }
 
-module-whatis {Name        : rocbudai (vLLM/Muse client)}
+module-whatis {Name        : rocbudai (vLLM client)}
 module-whatis {Description : AMD GPU profiling AI assistant (OpenCode + vLLM)}
 
 module load ${ROCM_MODULE}
@@ -484,7 +504,7 @@ if {[module-info mode load] && !\$_manual} {
         foreach _l [split \$_out "\n"] { if {\$_l ne {}} { lappend _nodes \$_l } }
     }
     if {[llength \$_nodes] == 0} {
-        puts stderr "rocBudAI: no live Slurm allocation found — start rocbudai-serve-muse on a compute node first."
+        puts stderr "rocBudAI: no live Slurm allocation found — start rocbudai-serve-vllm on a compute node first."
     } elseif {[llength \$_nodes] > 1} {
         puts stderr "rocBudAI: allocations on multiple nodes ([join \$_nodes {, }]); export ROCBUDAI_OPENAI_BASE=http://<node>:\$_port/v1"
     } else {
@@ -537,16 +557,16 @@ echo
 info "done. Everything was installed under: ${C_HEAD}${PREFIX}${C_OFF}"
 echo "  To remove this install later: rm -rf ${PREFIX}"
 echo
-head "Before you load (one-time): build the vLLM engine + download Muse-Spark weights"
+head "Before you load (one-time): build the vLLM engine + download the model weights"
 head "with the sibling kit scripts (see README.md):"
-echo "  ./1-download-muse.sh      # ~510 GB (MXFP4) + DSpark draft, shared HF cache"
-echo "  ./2-build-engine.sh       # muse-capable vLLM + AITER from source -> vllm module"
+echo "  VARIANT=${VARIANT} ./1-download-vllm.sh   # model weights (+ DSpark draft for muse), shared HF cache"
+echo "  VARIANT=${VARIANT} ./2-build-engine.sh    # model-capable vLLM + AITER from source, emits a vllm module"
 echo
 head "To use it:"
 echo "  # 1) On a compute node, start the server:"
 echo "  ${SALLOC}"
-echo "  ${PREFIX}/bin/rocbudai-serve-muse"
+echo "  ${PREFIX}/bin/rocbudai-serve-vllm"
 echo "  # 2) On the login node:"
 echo "  module use ${PREFIX}/modulefiles"
 echo "  cd <your-project-dir>"
-echo "  module load rocbudai"
+echo "  module load rocbudai/${VARIANT}"
