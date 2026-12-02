@@ -135,7 +135,7 @@ Let's instrument few most important Jacobi functions.
 rocprof-sys-instrument --function-include 'norm' 'run_jacobi' -i 6000 -o ./jacobi.inst -- ./jacobi
 ```
 
-The output should show that only the following functions have been instrumented:
+The output should show that only the following functions have been instrumented. Note that starting from ROCm 7.13, one must explicitly enable this with an additional option `--dump-info`:
 
 ```
 ...

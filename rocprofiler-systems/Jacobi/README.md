@@ -113,7 +113,7 @@ Let's instrument the most important Jacobi kernels.
 rocprof-sys-instrument --function-include 'Jacobi_t::Run' 'JacobiIteration' -o ./Jacobi_hip.inst -- ./Jacobi_hip
 ```
 
-The output should show that only these functions have been instrumented:
+The output should show that only these functions have been instrumented. Note that starting from ROCm 7.13, one must explicitly enable this with an additional option `--dump-info`:
 
 ```
 ...

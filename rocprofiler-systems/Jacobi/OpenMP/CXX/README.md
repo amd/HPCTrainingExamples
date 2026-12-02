@@ -128,7 +128,7 @@ Let's instrument one of the most important Jacobi functions.
 rocprof-sys-instrument --function-include 'Jacobi_t::Run' -o ./Jacobi_omp.inst -- ./Jacobi_omp
 ```
 
-The output should show that only these functions have been instrumented:
+The output should show that only these functions have been instrumented. Note that starting from ROCm 7.13, one must explicitly enable this with an additional option `--dump-info`:
 
 ```
 ...
