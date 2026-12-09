@@ -33,9 +33,21 @@ extern "C" __global__ void scale_vector(float factor, int n, short unused1, int 
 
 prog = hip_check(hiprtc.hiprtcCreateProgram(source, b"scale_vector", 0, [], []))
 
-props = hip.hipDeviceProp_t()
-hip_check(hip.hipGetDeviceProperties(props,0))
+# hip-python changed the hipGetDeviceProperties signature at ROCm 10.x:
+#   < 10.x : hipGetDeviceProperties(props, device) -- fills `props` in place
+#   >= 10.x: hipGetDeviceProperties(device)        -- returns (err, props)
+# Stay compatible with both by trying the new form first and falling back
+# to the legacy out-parameter form on the resulting TypeError.
+try:
+    props = hip_check(hip.hipGetDeviceProperties(0))
+except TypeError:
+    props = hip.hipDeviceProp_t()
+    hip_check(hip.hipGetDeviceProperties(props,0))
 arch = props.gcnArchName
+# hip-python >= 10.x returns gcnArchName as str; < 10.x returned bytes.
+# Normalize to bytes for the b"--offload-arch=" concatenation below.
+if isinstance(arch, str):
+    arch = arch.encode("utf-8")
 
 print(f"Compiling kernel for {arch}")
 
