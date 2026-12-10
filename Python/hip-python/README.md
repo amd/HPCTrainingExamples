@@ -34,12 +34,16 @@ python -c 'from hip import hip, hiprtc' 2> /dev/null && echo 'Success' || echo '
 > This example installs `hip-python` for `rocm/7.2.0`.
 
 HIP-Python has an extensive capability for retrieving device properties and 
-attributes. We'll take a look at the two main functions -- higGetDeviceProperties and
+attributes. We'll take a look at the two main functions: hipGetDeviceProperties and
 hipDeviceGetAttribute.
 
 ## Obtaining Device Properties
 
-We'll take a look at the higGetDeviceProperties function first. Copy the following 
+We'll take a look at the hipGetDeviceProperties function first. Its signature
+changed with ROCm 10: earlier releases fill a properties struct passed as an
+argument, whereas ROCm 10 and later take only the device index and return the
+error code together with the properties. The example below works on both by
+attempting the newer form first and falling back to the older one. Copy the following 
 code into a file named `hipGetDeviceProperties_example.py` or pull the example down
 with 
 
@@ -62,8 +66,11 @@ def hip_check(call_result):
         raise RuntimeError(str(err))
     return result
 
-props = hip.hipDeviceProp_t()
-hip_check(hip.hipGetDeviceProperties(props,0))
+try:
+    props = hip_check(hip.hipGetDeviceProperties(0))
+except TypeError:
+    props = hip.hipDeviceProp_t()
+    hip_check(hip.hipGetDeviceProperties(props,0))
 
 for attrib in sorted(props.PROPERTIES()):
     print(f"props.{attrib}={getattr(props,attrib)}")
@@ -833,9 +840,15 @@ extern "C" __global__ void print_tid() {
 
 prog = hip_check(hiprtc.hiprtcCreateProgram(source, b"print_tid", 0, [], []))
 
-props = hip.hipDeviceProp_t()
-hip_check(hip.hipGetDeviceProperties(props,0))
+try:
+    props = hip_check(hip.hipGetDeviceProperties(0))
+except TypeError:
+    props = hip.hipDeviceProp_t()
+    hip_check(hip.hipGetDeviceProperties(props,0))
 arch = props.gcnArchName
+# From ROCm 10, gcnArchName is a str; encode it for the bytes compile flag.
+if isinstance(arch, str):
+    arch = arch.encode("utf-8")
 
 print(f"Compiling kernel for {arch}")
 
@@ -920,9 +933,15 @@ extern "C" __global__ void scale_vector(float factor, int n, short unused1, int 
 
 prog = hip_check(hiprtc.hiprtcCreateProgram(source, b"scale_vector", 0, [], []))
 
-props = hip.hipDeviceProp_t()
-hip_check(hip.hipGetDeviceProperties(props,0))
+try:
+    props = hip_check(hip.hipGetDeviceProperties(0))
+except TypeError:
+    props = hip.hipDeviceProp_t()
+    hip_check(hip.hipGetDeviceProperties(props,0))
 arch = props.gcnArchName
+# From ROCm 10, gcnArchName is a str; encode it for the bytes compile flag.
+if isinstance(arch, str):
+    arch = arch.encode("utf-8")
 
 print(f"Compiling kernel for {arch}")
 
