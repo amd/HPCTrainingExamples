@@ -164,9 +164,18 @@ KERNEL_NAMES = ("init_core", "init_core2", "blur",
 def compile_kernels():
     # compile the kernels for this GPU with HIPRTC
     prog = hip_check(hiprtc.hiprtcCreateProgram(KERNEL_SOURCE, b"ghost_kernels", 0, [], []))
-    props = hip.hipDeviceProp_t()
-    hip_check(hip.hipGetDeviceProperties(props, 0))
-    cflags = [b"--offload-arch=" + props.gcnArchName]
+    # hipGetDeviceProperties takes a props out-parameter before ROCm 10 and
+    # returns (err, props) from ROCm 10 on; support both.
+    try:
+        props = hip_check(hip.hipGetDeviceProperties(0))
+    except TypeError:
+        props = hip.hipDeviceProp_t()
+        hip_check(hip.hipGetDeviceProperties(props, 0))
+    arch = props.gcnArchName
+    # From ROCm 10, gcnArchName is a str; encode it for the bytes compile flag.
+    if isinstance(arch, str):
+        arch = arch.encode("utf-8")
+    cflags = [b"--offload-arch=" + arch]
     err = hiprtc.hiprtcCompileProgram(prog, len(cflags), cflags)
     err = err[0] if isinstance(err, tuple) else err
     if err != hiprtc.hiprtcResult.HIPRTC_SUCCESS:
@@ -419,12 +428,33 @@ def main():
         parse_input_args(sys.argv, jmax, imax, nprocy, nprocx, nhalo, corners,
                          maxIter, do_timing, do_print)
 
-    # RCCL communicator: rank 0 creates the unique id and MPI broadcasts it
-    uid = np.zeros(128, dtype=np.uint8)
-    if rank == 0:
-        hip_check(rccl.ncclGetUniqueId(uid))
-    comm.Bcast(uid, root=0)
-    nc = hip_check(rccl.ncclCommInitRank(nprocs, uid, rank))
+    # RCCL communicator: rank 0 creates the unique id and MPI broadcasts it.
+    # ncclGetUniqueId changed signature at ROCm 10: before 10 it fills a
+    # 128-byte buffer passed as an argument (and that buffer goes straight to
+    # ncclCommInitRank); from 10 on it takes no argument and returns
+    # (err, ncclUniqueId). We detect the form the same way on every rank (a
+    # throwaway no-arg call) so the branch is consistent across ranks, then
+    # broadcast the 128 raw id bytes and rebuild the id on each rank.
+    try:
+        _ = rccl.ncclGetUniqueId()
+        new_rccl_uid = True
+    except TypeError:
+        new_rccl_uid = False
+
+    if new_rccl_uid:
+        uid_bytes = np.zeros(128, dtype=np.uint8)
+        if rank == 0:
+            uid_obj = hip_check(rccl.ncclGetUniqueId())
+            uid_bytes[:] = np.frombuffer(bytes(uid_obj.internal), dtype=np.uint8)
+        comm.Bcast(uid_bytes, root=0)
+        commId = rccl.ncclUniqueId()
+        ctypes.memmove(commId.as_c_void_p(), uid_bytes.tobytes(), 128)
+    else:
+        commId = np.zeros(128, dtype=np.uint8)
+        if rank == 0:
+            hip_check(rccl.ncclGetUniqueId(commId))
+        comm.Bcast(commId, root=0)
+    nc = hip_check(rccl.ncclCommInitRank(nprocs, commId, rank))
     stream = hip_check(hip.hipStreamCreate())
 
     module, K = compile_kernels()

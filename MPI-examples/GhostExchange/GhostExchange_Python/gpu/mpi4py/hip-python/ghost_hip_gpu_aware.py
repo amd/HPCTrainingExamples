@@ -172,9 +172,18 @@ KERNEL_NAMES = ("init_core", "init_core2", "blur",
 def compile_kernels():
     # compile the kernels for this GPU with HIPRTC
     prog = hip_check(hiprtc.hiprtcCreateProgram(KERNEL_SOURCE, b"ghost_kernels", 0, [], []))
-    props = hip.hipDeviceProp_t()
-    hip_check(hip.hipGetDeviceProperties(props, 0))
-    cflags = [b"--offload-arch=" + props.gcnArchName]
+    # hipGetDeviceProperties takes a props out-parameter before ROCm 10 and
+    # returns (err, props) from ROCm 10 on; support both.
+    try:
+        props = hip_check(hip.hipGetDeviceProperties(0))
+    except TypeError:
+        props = hip.hipDeviceProp_t()
+        hip_check(hip.hipGetDeviceProperties(props, 0))
+    arch = props.gcnArchName
+    # From ROCm 10, gcnArchName is a str; encode it for the bytes compile flag.
+    if isinstance(arch, str):
+        arch = arch.encode("utf-8")
+    cflags = [b"--offload-arch=" + arch]
     err = hiprtc.hiprtcCompileProgram(prog, len(cflags), cflags)
     err = err[0] if isinstance(err, tuple) else err
     if err != hiprtc.hiprtcResult.HIPRTC_SUCCESS:
