@@ -79,9 +79,10 @@ srun -n1 --gpus=1 python3 -c "import torch; print('torch', torch.__version__); \
 x = torch.ones(4, device='cuda:0'); print('device ok:', (x+1).sum().item())"
 ```
 
-`setup_rocm.sh` loads the generated module when it exists and otherwise
-activates the venv directly; the SLURM scripts source it as `../setup_rocm.sh`.
-If you see `device ok:`, you are ready to profile.
+With `ROCM_ENV=pip`, `setup_rocm.sh` loads the generated module when it exists
+and otherwise activates the venv directly. Set `ROCM_ENV=module` with
+`ROCM_MODULE` and `PYTORCH_MODULE` to run the same Slurm scripts with
+site-provided modules. If you see `device ok:`, you are ready to profile.
 
 ## Step 3 — Run the SLURM scripts
 
@@ -158,9 +159,10 @@ sbatch slurm_single_process_analyze.sh
   at submit time. Source `env.sh` (or use `run_all.sh`) before submitting by hand.
 - **MIOpen on NFS/Lustre.** MIOpen's SQLite perf and kernel databases need real
   POSIX file locking, and `conv2d` fails with
-  `RuntimeError: miopenStatusInternalError` without it. `setup_rocm.sh` points
-  `MIOPEN_USER_DB_PATH` and `MIOPEN_CUSTOM_CACHE_DIR` at node-local storage; set
-  `MIOPEN_LOCAL_DB=0` if your shared filesystem locks correctly.
+  `RuntimeError: miopenStatusInternalError` without it. `setup_rocm.sh` copies
+  the system database to node-local storage and points the user database and
+  cache there as well. Set `MIOPEN_LOCAL_DB=0` if the shared filesystem locks
+  correctly.
 - **Pre-fetch the dataset with `download_only_nogpus.py`.**
   `train_cifar_100.py --download-only` calls `dist.init_process_group("nccl", ...)`
   even in download-only mode, which hangs on a GPU-less login node.

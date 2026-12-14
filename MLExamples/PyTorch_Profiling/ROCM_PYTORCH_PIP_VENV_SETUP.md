@@ -1,27 +1,34 @@
-# Creating the `rocm-pytorch-pip` venv (nightly ROCm + PyTorch)
+# Configuring ROCm and PyTorch
 
-This guide builds a Python virtual environment holding ROCm, PyTorch, and the
-ROCm profiling tools, so you can train and profile a model on an AMD GPU.
-Everything installs from pip into one self-contained venv, so PyTorch and the
-profilers use the same ROCm.
+We can run the examples with either a self-contained pip environment or
+site-provided ROCm and PyTorch modules. In both cases, `setup_rocm.sh` prepares
+the selected environment so the job scripts remain unchanged.
 
 > `install_rocm_pytorch.sh` performs every step below and pre-stages the test
 > jobs. Follow the steps by hand only to adapt the build or debug a failure; see
 > [`README_ROCM_NIGHTLY_TESTING.md`](./README_ROCM_NIGHTLY_TESTING.md) for the
 > scripted path.
 
-The commands use the settings from `local.env`, so create one first and let
-`env.sh` load it. Nothing below is specific to a cluster or a GPU:
+The commands use the settings from `local.env`. We create one first and let
+`env.sh` load it:
 
 ```bash
 cp local.env.example local.env
-$EDITOR local.env          # VENV_BASE, GPU_ARCH, ROCM_VERSION at minimum
+$EDITOR local.env
 source env.sh
 ```
 
----
+Set `ROCM_ENV=pip` to use the environment built below. Set `ROCM_ENV=module`
+and provide both module names when the site already supplies compatible
+installations:
 
-## 1. Create and activate the venv
+```bash
+ROCM_ENV=module
+ROCM_MODULE=rocm/10.2.0
+PYTORCH_MODULE=pytorch/2.11.0
+```
+
+## Creating a pip environment
 
 `VENV_BASE` holds the `venvs` folder. It must be visible from **both** the login
 node that builds the venv and the compute nodes that run the jobs, so use the
@@ -35,26 +42,43 @@ python3 -m venv "${VENV}"
 source "${VENV}/bin/activate"
 ```
 
-## 2. Install ROCm from the nightly multi-arch index
+### Select a release channel
+
+Current released and nightly builds use parallel aggregate indexes:
 
 ```bash
-pip install --index-url "${ROCM_INDEX_URL}" \
+# Released ROCm
+ROCM_INDEX_URL=https://stable.repo.amd.com/rocm/whl-next/
+ROCM_VERSION=10.2.0
+
+# Nightly ROCm
+ROCM_INDEX_URL=https://nightly.repo.amd.com/rocm/whl-next/
+ROCM_VERSION=10.4.0a20261214
+```
+
+The legacy nightly index at
+`https://rocm.nightlies.amd.com/whl-multi-arch/` contains builds through ROCm
+7.15. It does not receive current nightlies.
+
+### Install ROCm
+
+```bash
+pip install --pre --index-url "${ROCM_INDEX_URL}" \
     "rocm[profiler,devel,libraries,device-${GPU_ARCH}]==${ROCM_VERSION}"
 ```
 
 The `rocm[...]` extras pull in the pieces this workflow needs:
-- `profiler`  — the ROCm profilers: `rocprof-compute`, `rocprofv3`, and
+- `profiler`: the ROCm profilers: `rocprof-compute`, `rocprofv3`, and
   `rocprof-sys` (bundled `_rocm_profiler`)
-- `devel`     — development package (headers/device code, extracted in step 3)
-- `libraries` — math libraries (hipBLAS, rocBLAS, ...)
-- `device-${GPU_ARCH}` — the GPU-arch kernels (`gfx942` for MI300A, `gfx90a` for
+- `devel`: development package with headers and device code
+- `libraries`: math libraries such as hipBLAS and rocBLAS
+- `device-${GPU_ARCH}`: GPU-architecture kernels (`gfx942` for MI300A, `gfx90a` for
   MI250X); see the index for the architectures a given nightly ships
 
-To validate a different nightly, change `ROCM_VERSION` in `local.env` and
-rebuild. Available versions are listed at the index URL itself,
-<https://nightly.repo.amd.com/rocm/whl-next/>.
+To validate another build, we change `ROCM_VERSION` and `ROCM_INDEX_URL` in
+`local.env`, then rebuild.
 
-## 3. Extract development headers and device code
+### Extract development headers and device code
 
 ```bash
 "${VENV}/bin/rocm-sdk" init
@@ -71,10 +95,10 @@ rocpd --version
 
 This check requires no GPU and does not require a separate `otf2` installation.
 
-## 4. Install PyTorch and `transformers`
+### Install PyTorch and `transformers`
 
 ```bash
-pip install --index-url "${ROCM_INDEX_URL}" \
+pip install --pre --index-url "${ROCM_INDEX_URL}" \
     "torch[device-${GPU_ARCH}]" \
     "torchvision[device-${GPU_ARCH}]"
 pip install transformers
@@ -91,24 +115,21 @@ also required.
 
 ---
 
-## 5. Activate with `setup_rocm.sh`
+## Activating either environment
 
-The repo ships `setup_rocm.sh` in `MLExamples/PyTorch_Profiling/` (the SLURM
-scripts source it as `../setup_rocm.sh`). It reads `local.env` through `env.sh`,
-activates the venv, points the ROCm environment at the extracted
-`_rocm_sdk_devel` tree, and keeps MIOpen's databases on node-local storage.
-There is nothing in it to edit:
+The Slurm scripts source `setup_rocm.sh`. For `ROCM_ENV=pip`, it activates the
+generated module or venv and points ROCm at the extracted SDK. For
+`ROCM_ENV=module`, it loads `ROCM_MODULE` followed by `PYTORCH_MODULE`.
+
+MIOpen uses writable SQLite databases. Shared filesystems and read-only module
+installations can fail with `miopenStatusInternalError`, so `setup_rocm.sh`
+copies the databases to node-local storage for either environment.
 
 ```bash
-deactivate                 # if the venv is still active from step 1
 source setup_rocm.sh
 ```
 
-Where `install_rocm_pytorch.sh` has generated an Lmod modulefile under
-`${VENV_BASE}/modulefiles`, `setup_rocm.sh` loads that module instead of
-activating the venv directly. Either way the resulting environment is the same.
-
-## 6. Verify (on a GPU node)
+## Verify on a GPU node
 
 ```bash
 source setup_rocm.sh
@@ -119,8 +140,8 @@ x = torch.ones(4, device='cuda:0'); print('device ok:', (x+1).sum().item())"
 Expected output resembles:
 
 ```
-setup_rocm.sh: ROCm venv active: /.../rocm-pytorch-pip
-torch 2.15.0+rocm10.3.0a20261026
+setup_rocm.sh: activated pip environment /.../rocm-pytorch-pip
+torch 2.x+rocm10.x
 device ok: 8.0
 ```
 

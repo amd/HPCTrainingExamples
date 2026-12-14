@@ -2,10 +2,10 @@
 # ---------------------------------------------------------------------------
 # install_rocm_pytorch.sh  --  run this ON A LOGIN NODE (one with internet).
 #
-# Builds a self-contained nightly ROCm + PyTorch venv under VENV_BASE, exposes
+# Builds a self-contained ROCm + PyTorch venv under VENV_BASE, exposes
 # it as an Lmod module, and pre-stages everything the compute-node test jobs
 # need (many clusters give compute nodes no direct internet):
-#   1. venv + pip install nightly rocm/torch/torchvision/transformers
+#   1. venv + pip install rocm/torch/torchvision/transformers
 #   2. rocm-sdk init (extract ROCm SDK)
 #   3. generate the Lmod modulefile with resolved absolute paths
 #   4. clone amd/HPCTrainingExamples and overlay these scripts
@@ -37,7 +37,7 @@ for _required in GPU_ARCH ROCM_VERSION VENV_BASE; do
 done
 
 echo "=========================================================================="
-echo " ROCm nightly build"
+echo " ROCm pip build"
 echo "   PROJECT       = ${PROJECT:-<cluster default>}"
 echo "   VENV          = ${VENV}"
 echo "   GPU_ARCH      = ${GPU_ARCH}"
@@ -62,7 +62,7 @@ fi
 BASE_PY="${BASE_PYTHON:-$(command -v python3)}"
 echo "Base python: ${BASE_PY} ($(${BASE_PY} --version 2>&1))"
 
-# --- 1. venv + nightly ROCm/PyTorch ---------------------------------------
+# --- 1. venv + ROCm/PyTorch ------------------------------------------------
 mkdir -p "$(dirname "${VENV}")"
 if [[ ! -x "${VENV}/bin/python3" ]]; then
     echo "Creating venv at ${VENV}"
@@ -72,13 +72,15 @@ fi
 source "${VENV}/bin/activate"
 python3 -m pip install --upgrade pip
 
-echo "Installing nightly ROCm (${ROCM_VERSION}, ${GPU_ARCH}) ..."
+echo "Installing ROCm (${ROCM_VERSION}, ${GPU_ARCH}) ..."
 python3 -m pip install \
+    --pre \
     --index-url "${ROCM_INDEX_URL}" \
     "rocm[profiler,devel,libraries,device-${GPU_ARCH}]==${ROCM_VERSION}"
 
 echo "Installing PyTorch for ROCm ${ROCM_VERSION} ..."
 python3 -m pip install \
+    --pre \
     --index-url "${ROCM_INDEX_URL}" \
     "torch[device-${GPU_ARCH}]" \
     "torchvision[device-${GPU_ARCH}]"
