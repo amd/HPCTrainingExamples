@@ -91,7 +91,7 @@ Two families of scripts live side by side in the exercise folders. They differ i
 
 - `single_process.sh`, `mpi.sh`, `slurm.sh`, `kernels.sh`, `traces.sh`, and similar scripts source `setup.sh`, which loads the ROCm, PyTorch, and profiler modules provided by your cluster. Use these if your site ships those modules. They cover single-process, MPI, and multi-GPU runs.
 
-- `slurm_single_process*.sh` scripts source `setup_rocm.sh`, which activates a self-contained pip virtual environment holding a ROCm *nightly* build together with PyTorch and the ROCm profilers, so no site modules are needed. Each one profiles a single GPU with one tool and runs a deliberately short workload (`--batch-size 32 --max-steps 5`) so that a nightly build can be validated quickly.
+- `slurm_single_process*.sh` scripts source `setup_rocm.sh`. Set `ROCM_ENV=pip` to use a self-contained pip environment, or set `ROCM_ENV=module` with `ROCM_MODULE` and `PYTORCH_MODULE` to use site-provided software. Each script profiles a single GPU with one tool and runs a deliberately short workload (`--batch-size 32 --max-steps 5`).
 
 For the second path, start with [`README_ROCM_NIGHTLY_TESTING.md`](./README_ROCM_NIGHTLY_TESTING.md): it walks through building the virtual environment (detailed in [`ROCM_PYTORCH_PIP_VENV_SETUP.md`](./ROCM_PYTORCH_PIP_VENV_SETUP.md)), verifying it on a GPU node, and submitting one script per profiling tool.
 

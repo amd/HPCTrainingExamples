@@ -52,9 +52,16 @@ GPU_ARCH="${GPU_ARCH:-}"
 ROOFLINE_ARCH="${ROOFLINE_ARCH:-}"
 
 # --- ROCm build ------------------------------------------------------------
+# Runtime environment selected by setup_rocm.sh: pip or module.
+ROCM_ENV="${ROCM_ENV:-pip}"
+
 # Nightly build to validate; see the index below for available versions.
 ROCM_VERSION="${ROCM_VERSION:-}"
 ROCM_INDEX_URL="${ROCM_INDEX_URL:-https://nightly.repo.amd.com/rocm/whl-next/}"
+
+# Site-provided modules used when ROCM_ENV=module.
+ROCM_MODULE="${ROCM_MODULE:-}"
+PYTORCH_MODULE="${PYTORCH_MODULE:-}"
 
 # --- base python used to create the venv -----------------------------------
 # PYTHON_MODULE is loaded first when set (e.g. cray-python on Cray systems);
