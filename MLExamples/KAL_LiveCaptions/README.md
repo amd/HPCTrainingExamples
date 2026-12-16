@@ -1,20 +1,20 @@
 # KAL live captions
 
-When we give a technical talk in English to an audience that reads Spanish, the
-language gets in the way even when the slides are shared. Meeting platforms can
-show live captions, but they transcribe whatever language is being spoken, so an
-English talk produces English captions. What the audience needs is the reverse:
-our English speech shown as Spanish subtitles, produced quickly enough to read
+When giving a technical talk in English it is often beneficial to provide
+live captions for the people in the audience, especially when English is not their first language.
+Meeting platforms can show live captions, but they transcribe whatever language is being spoken, so an
+English talk produces English captions. Whereas helpful, this could be improved
+if the live captions can be created in the native language of the audience: for example
+English speech shown as Spanish subtitles, produced quickly enough to read
 along as we speak.
 
 This example is a small pipeline that does that. It listens to the microphone,
 recognizes the English speech, translates each sentence into Mexican Spanish, and
-writes the result to a file that a caption display reads. Nothing is spoken back,
-so the audience hears our own voice while they read the translation.
+writes the result to a file that a caption display reads.
 
 ## How it works
 
-We read the microphone in short frames and track the energy of each frame to tell
+The speaker talks in the microphone in short frames and calibrate the energy of each frame to tell
 speech from silence. Frames are grouped into a phrase, and the phrase is released
 once a brief pause marks its end. Each finished phrase is transcribed once, on the
 CPU, with faster-whisper, and the text is sent to the translator. The translation
@@ -33,7 +33,7 @@ names the recognizer tends to mishear, and apply it before translation.
 ## Requirements
 
 The client runs on the machine with the microphone, on Windows, macOS, or Linux.
-We create a virtual environment and install the dependencies:
+To setup the software requirements, create a virtual environment and install the dependencies:
 
 ```
 python -m venv venv
@@ -48,7 +48,8 @@ We serve the translator with vLLM, which exposes an OpenAI-compatible API on por
 8000. The model used here is
 [SaptivaAI/KAL-24B-mx-v1](https://huggingface.co/SaptivaAI/KAL-24B-mx-v1), trained
 for Mexican Spanish. Any OpenAI-compatible endpoint can take its place by pointing
-the client at a different URL and model name. The first run downloads the weights.
+the client at a different URL and model name, so this similar approach can be
+easily extended to other LLMs. The first run downloads the weights.
 
 ```
 bash serve_vllm.sh
@@ -64,13 +65,13 @@ ssh -N -L 8000:SERVING_NODE:8000 USER@LOGIN_HOST
 
 ## Running the captions
 
-With the API reachable, we start the client:
+With the API reachable, the client is started with:
 
 ```
 python live_captions.py
 ```
 
-We speak in English. The terminal prints each recognized phrase, its translation,
+The speaker talks in English, and the terminal prints each recognized phrase, its translation,
 and the per-phrase timings, and the current caption is written to `caption.txt`
 next to the script.
 
@@ -79,13 +80,13 @@ next to the script.
 The caption file is meant to be read by whatever the audience already sees, and
 this example comes with two displays for it.
 
-When we share the whole screen, `caption_overlay.py` floats a translucent bar
+When the speaker does a whole screen to share their slides, `caption_overlay.py` floats a translucent bar
 across it that mirrors `caption.txt`. On Windows the bar lets clicks pass through
 to the windows beneath it and closes with Ctrl+Alt+Q; on other systems it closes
 with Escape. It clears itself after a short silence so a finished sentence does
 not linger.
 
-When we share a camera instead, OBS can read the same file: add a Text (GDI+)
+When a camera is shared instead, OBS can read the same file: add a Text (GDI+)
 source, enable read-from-file, point it at `caption.txt`, and select the OBS
 virtual camera in the meeting application. A video background effect in the meeting
 application hides captions drawn on the camera, so we leave it off.
@@ -115,7 +116,7 @@ python eval/mt_eval.py
 Each tool writes a timestamped report, so we judge a prompt or model change by
 running it before and after and comparing the two reports.
 
-Day-to-day behaviour is set through environment variables read by the client:
+Day-to-day behavior is set through environment variables read by the client:
 
 | variable | meaning |
 |---|---|
@@ -131,7 +132,7 @@ Day-to-day behaviour is set through environment variables read by the client:
 The overlay reads `KAL_OVL_POS` (top or bottom), `KAL_OVL_FONT`, `KAL_OVL_ALPHA`,
 `KAL_OVL_IDLE` (idle seconds before clearing), and `KAL_OVL_CLICKTHROUGH`.
 
-One list is worth calling out. The KEEP list in `live_captions.py` holds the
+One list is worth calling out: the KEEP list in `live_captions.py` holds the
 product names and acronyms that must stay in English. Generic vocabulary such as
 throughput, latency, and bandwidth is deliberately left off it, so the model
 renders those words in Spanish, which reads more naturally for the audience.
