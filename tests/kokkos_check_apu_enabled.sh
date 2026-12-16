@@ -25,7 +25,14 @@ fi
 
 REPO_DIR="$(dirname "$(dirname "$(readlink -fm "$0")")")"
 
-module load kokkos
+module -t list 2>&1 | grep -q "^kokkos"
+if [ $? -eq 1 ]; then
+  echo "kokkos module is not loaded"
+  echo "loading default rocm module"
+  module load kokkos
+fi
+
+module list
 
 echo "=== Kokkos gfx942 Capability Test ==="
 echo "Kokkos install: ${Kokkos_ROOT}"

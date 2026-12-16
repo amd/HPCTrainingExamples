@@ -26,7 +26,14 @@ else
    fi
 fi
 
-module load kokkos
+module -t list 2>&1 | grep -q "^kokkos"
+if [ $? -eq 1 ]; then
+  echo "kokkos module is not loaded"
+  echo "loading default rocm module"
+  module load kokkos
+fi
+
+module list
 
 XNACK_COUNT=`rocminfo | grep xnack | wc -l`
 if [ ${XNACK_COUNT} -lt 1 ]; then

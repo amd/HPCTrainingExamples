@@ -21,7 +21,14 @@ if [[ -n "$CRAYPE_VERSION" || -f /etc/cray-release ]]; then
 else
    module load amdclang
 fi
-module load kokkos
+module -t list 2>&1 | grep -q "^kokkos"
+if [ $? -eq 1 ]; then
+  echo "kokkos module is not loaded"
+  echo "loading default rocm module"
+  module load kokkos
+fi
+
+module list
 
 GFX_MODEL=`rocminfo | grep gfx | sed -e 's/Name://' | head -1 |sed 's/ //g'`
 
