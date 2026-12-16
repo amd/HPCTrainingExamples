@@ -120,9 +120,18 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
 
 cmake --build "${BUILD_DIR}" --verbose
 
-if "${BUILD_DIR}/kokkos_check_apu_enabled"; then
+EXE="${BUILD_DIR}/kokkos_check_apu_enabled"
+if [ ! -x "${EXE}" ]; then
+  echo ""
+  echo "ERROR: no executable produced"
+  exit 1
+fi
+
+if "${EXE}"; then
   echo "Runtime test PASSED."
 else
+  rc=$?
   echo ""
-  echo "ERROR: no executable produced" 
+  echo "ERROR: executable ran but exited with status ${rc}"
+  exit ${rc}
 fi
