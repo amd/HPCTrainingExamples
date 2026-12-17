@@ -31,7 +31,7 @@ index 78b4232..0766ab2 100755
  # 1. Compute node + ollama allocation
  # ---------------------------------------------------------------------------
 diff --git a/bin/rocbudai-doctor b/bin/rocbudai-doctor
-index b2bfdeb..2bb0e2f 100755
+index 888cdcf..81d06ff 100755
 --- a/bin/rocbudai-doctor
 +++ b/bin/rocbudai-doctor
 @@ -84,6 +84,10 @@ fi
@@ -46,7 +46,7 @@ index b2bfdeb..2bb0e2f 100755
      ok "in Slurm allocation: job ${SLURM_JOB_ID}"
  
 diff --git a/bin/rocbudai-tui b/bin/rocbudai-tui
-index 9c5ef22..b877348 100755
+index 0dee30f..ec471dc 100755
 --- a/bin/rocbudai-tui
 +++ b/bin/rocbudai-tui
 @@ -127,7 +127,7 @@ info() { echo "[rocbudai-tui] $*"; }
@@ -122,7 +122,7 @@ index 9c5ef22..b877348 100755
      err "ROCBUDAI_MODEL='${ROCBUDAI_MODEL}' is not in the admin allow-list."
      err "allowed: ${ROCBUDAI_ALLOWED_MODELS}"
      err "to fix:  unset ROCBUDAI_MODEL ; module load rocbudai"
-@@ -271,8 +279,13 @@ fi
+@@ -277,8 +285,13 @@ fi
  # Ollama reachability (3s timeout, no hang).
  if ! curl -fsS --max-time 3 "${ROCBUDAI_OLLAMA_HOST}/api/tags" >/dev/null 2>&1; then
      err "ollama daemon not reachable at ${ROCBUDAI_OLLAMA_HOST}."
@@ -138,7 +138,7 @@ index 9c5ef22..b877348 100755
      err "for full diagnostics:  rocbudai-doctor"
      exit 1
  fi
-@@ -281,8 +294,13 @@ fi
+@@ -287,8 +300,13 @@ fi
  if ! curl -fsS --max-time 3 "${ROCBUDAI_OLLAMA_HOST}/api/tags" \
          | grep -q "\"${ROCBUDAI_MODEL}\""; then
      warn "model '${ROCBUDAI_MODEL}' is not in the ollama registry on this node."
@@ -154,7 +154,7 @@ index 9c5ef22..b877348 100755
      warn "for full diagnostics:  rocbudai-doctor"
  fi
  
-@@ -1005,6 +1023,15 @@ each I'll suggest the quick-test answer — just press Enter or reply "ok"
+@@ -1011,6 +1029,15 @@ each I'll suggest the quick-test answer — just press Enter or reply "ok"
  to accept it. Here's the first:
  EOF
  else
@@ -170,7 +170,7 @@ index 9c5ef22..b877348 100755
      cat > .rocbudai-banner.md <<EOF
  Welcome to rocBudAI — your AMD GPU profiling assistant.
  
-@@ -1019,8 +1046,7 @@ Session info:
+@@ -1025,8 +1052,7 @@ Session info:
    Model:       ${ROCBUDAI_MODEL}
    Working dir: ${_ROCBUDAI_CWD_DISPLAY}${_ROCBUDAI_BANNER_AUTOLINE}
  
@@ -180,7 +180,7 @@ index 9c5ef22..b877348 100755
  
  ${_ROCBUDAI_BANNER_PERM_FULL}
  
-@@ -1035,6 +1061,8 @@ Let's scope the run. I will ask seven short questions, one at a time.
+@@ -1041,6 +1067,8 @@ Let's scope the run. I will ask seven short questions, one at a time.
  Here's the first:
  EOF
  fi
@@ -190,29 +190,29 @@ index 9c5ef22..b877348 100755
  
  # 4. Exec opencode via `ollama launch` ----------------------------------------
 diff --git a/share/rocbudai/opencode-allow-all.json b/share/rocbudai/opencode-allow-all.json
-index d2e6450..a93c6c0 100644
+index 7b812c6..4d91ec7 100644
 --- a/share/rocbudai/opencode-allow-all.json
 +++ b/share/rocbudai/opencode-allow-all.json
 @@ -9,7 +9,8 @@
          "qwen3.5:122b": { "limit": { "context": 262144, "output": 32768 }, "options": { "temperature": 0.6, "top_p": 0.95 } },
          "gpt-oss:120b": { "limit": { "context": 131072, "output": 32768 } },
          "nemotron-3-super:120b": { "limit": { "context": 262144, "output": 32768 }, "options": { "top_p": 0.95 } },
--        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } }
-+        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } },
+-        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 }, "options": { "reasoningEffort": "high", "temperature": 1.0, "top_p": 1.0 } }
++        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 }, "options": { "reasoningEffort": "high", "temperature": 1.0, "top_p": 1.0 } },
 +        "laguna-xs-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } }
        }
      }
    },
 diff --git a/share/rocbudai/opencode-default.json b/share/rocbudai/opencode-default.json
-index 323fdaa..fd82ff5 100644
+index addc311..ff2ca2e 100644
 --- a/share/rocbudai/opencode-default.json
 +++ b/share/rocbudai/opencode-default.json
 @@ -9,7 +9,8 @@
          "qwen3.5:122b": { "limit": { "context": 262144, "output": 32768 }, "options": { "temperature": 0.6, "top_p": 0.95 } },
          "gpt-oss:120b": { "limit": { "context": 131072, "output": 32768 } },
          "nemotron-3-super:120b": { "limit": { "context": 262144, "output": 32768 }, "options": { "top_p": 0.95 } },
--        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } }
-+        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } },
+-        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 }, "options": { "reasoningEffort": "high", "temperature": 1.0, "top_p": 1.0 } }
++        "laguna-s-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 }, "options": { "reasoningEffort": "high", "temperature": 1.0, "top_p": 1.0 } },
 +        "laguna-xs-2.1:q4_K_M": { "limit": { "context": 262144, "output": 32768 } }
        }
      }

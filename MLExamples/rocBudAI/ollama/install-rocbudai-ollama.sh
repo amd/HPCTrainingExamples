@@ -17,7 +17,7 @@ MODELFILE_SRC="${SELF_DIR}/Modelfile.laguna-xs-2.1-q4_K_M.rocbudai"
 
 # The patch is authored against ROCBUDAI_REF.
 ROCBUDAI_REPO_URL="https://github.com/AMD-HPC/rocBudAI.git"
-ROCBUDAI_REF="01303e7649774d46e427bdb6e3be98de51ba1199"
+ROCBUDAI_REF="4187def6a6b98167d2ef6e2f6a948e0995dbbe50"
 OPENCODE_VERSION="1.14.28"
 RG_VERSION="15.1.0"
 # Laguna tool calling needs ollama >= 0.32.3.
