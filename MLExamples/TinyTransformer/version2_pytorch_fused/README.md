@@ -61,7 +61,6 @@ After completing this version, you will be able to:
 > ```bash
 > PATH=$PWD/venv-analyze/bin:$PATH rocprof-compute analyze -p workloads/ver2/MI300A_A1 --list-stats
 > ```
-> The container ships `rocprof-compute` 3.8.0, which no longer has `--kernel-names` and produces the roofline as an HTML file during `analyze` instead of PDFs; drop that flag from the Step 3 command.
 
 **Host–GPU affinity:** On multi-NUMA systems, it is crucial to pin the CPU cores, local memory, and GPU correctly. Poor affinity increases cross-socket traffic significantly causing misleading timings.
 A quick way to pin the Python process to the first CPU and GPU is:
@@ -171,9 +170,8 @@ AMD offers three performance profiling tools for ROCm based applications:
  - `rocprof-sys` (hotspot and timeline profiling including CPU and MPI)
  - `rocprof-compute` (in-depth profiling of kernel)
 
-For more details about these tools, see 
+For more details about each tool, see
 [Appendix C of the TECHNICAL_APPENDICES.md](https://github.com/amd/HPCTrainingExamples/blob/main/MLExamples/TinyTransformer/TECHNICAL_APPENDICES.md#appendix-c-rocm-profiling-tools-reference).
-about each tool. 
 
 #### Step 1: rocprofv3 Basic Profiling
 
@@ -196,17 +194,46 @@ To collect a comprehensive timeline trace with host and device activity, run roc
 rocprof-sys-run --profile --trace -- python tiny_llama_v2.py --batch-size 8 --seq-len 128 --num-steps 30
 ```
 
-Copy the `.proto` file to your laptop to visualize with the Perfetto browser based tool at [https://ui.perfetto.dev](https://ui.perfetto.dev).
+Copy the `<name>.pftrace` file to your laptop to visualize with the Perfetto browser based tool at [https://ui.perfetto.dev](https://ui.perfetto.dev).
+
+A full-run trace collects all data for every part of the application including data loading, the forward/backward pass, and the optimizer step together.
+This can lead to a massive amount of profiling data and make it hard to isolate a specific part of the model we are interested in.
+The `--selected-regions` option is useful to limit the data collection to specific regions of interest in the codebase.
+`tiny_llama_v2.py` already wraps each major phase of the training step in a `torch.cuda.nvtx.range(...)` call, so you can toggle collection to just the part you care about:
+
+| ROCTx region name | Covers |
+|---|---|
+| `data_loading` | Fetching and moving the batch to the device |
+| `forward_pass_fused` | The full forward pass (including the nested `attention` region below) |
+| `attention` | Just the attention computation inside the forward pass |
+| `backward_pass_fused` | The backward pass (`loss.backward()`) |
+| `optimizer_step` | The optimizer step and gradient zeroing |
+
+Pass one of these names to `--selected-regions` to restrict collection to that region:
+
+```bash
+rocprof-sys-run --rocm=kernel,roctx --selected-regions=attention -T -o rsys_attention -- \
+    python tiny_llama_v2.py --batch-size 8 --seq-len 128 --num-steps 10
+```
+
+`--rocm=kernel,roctx` enables the collection of kernel-dispatches and ROCTx markers, and `--selected-regions=attention` tells rocprof-sys to only record activity between the `attention` range's start and stop markers.
+The resulting trace shows just the attention kernels, with the data loading, rest-of-forward, backward, and optimizer steps filtered out. Region names must match a ROCTx range name used in the code exactly, and you can pass a comma-separated list to select multiple named regions at once (e.g. `--selected-regions=attention,optimizer_step`). See AMD's [Performance Profiling on AMD GPUs - Part 7: AI/PyTorch Edition](https://rocm.blogs.amd.com/software-tools-optimization/profiling-guide/ai_tinyopenfold/README.html) blog for more on this workflow.
 
 #### Step 3: rocprof-compute Advanced Analysis
 
-To collect roofline plots, run the following command:
+To collect roofline data, run the following command:
 
 ```bash
-rocprof-compute profile -n roof --kernel-names --roof-only --device 0 -- python tiny_llama_v2.py --batch-size 8 --seq-len 128 --num-steps 5
+rocprof-compute profile -n roof --roof-only --device 0 -- python tiny_llama_v2.py --batch-size 8 --seq-len 128 --num-steps 5
 ```
 
-This generates three PDF files: two roofline plots and a legend.
+This only collects the roofline counter data (`workloads/roof/<GPU_ARCH>/roofline.csv`). Generate the plot from the collected profiling data with
+
+```bash
+rocprof-compute analyze -p workloads/roof/<GPU_ARCH>
+```
+
+This writes a single interactive HTML file, `empirRoof_gpu-0.html`, into the workload directory; open it in a browser.
 
 To collect a profile, then analyze a particular kernel dispatch, run the following commands:
 
@@ -219,13 +246,6 @@ rocprof-compute analyze -p workloads/ver2/MI300A_A1 --dispatch 928 >& dispatch_9
 The `-k Cijk` filter limits the profile to the GEMM kernels (their names start with `Cijk`), since these take the largest share of the GPU time in the rocprofv3 hotspot list from Step 1.
 The `--list-stats` option provides a hotspot list of GPU kernels and a list of dispatches. Pick a dispatch of the
 kernel that you want to analyze further and use that in the subsequent analyze command as `928`.
-
-<!--
-**Expected Results:**
-- Detailed kernel performance metrics
-- Memory hierarchy utilization analysis
-- Optimization recommendations for Version 3
--->
 
 ### Exercise 4: Training on Real Text
 
@@ -318,594 +338,84 @@ A run with this configuration should reach a stable validation perplexity around
 
 ## Architecture Enhancements and Fusion Techniques
 
-### Mathematical Foundation of Kernel Fusion
+Kernel fusion combines multiple operations into a single GPU kernel to reduce memory bandwidth
+requirements and kernel launch overhead. For the underlying math (bandwidth-reduction formulas,
+Flash Attention memory complexity, SwiGLU derivation), see
+[TINY_LLAMA_ARCHITECTURE.md](../TINY_LLAMA_ARCHITECTURE.md) and
+[Appendix B of TECHNICAL_APPENDICES.md](../TECHNICAL_APPENDICES.md#appendix-b-mathematical-reference).
+For the general fusion/memory-layout/Flash-Attention coding patterns these optimizations follow,
+see [Appendix D](../TECHNICAL_APPENDICES.md#appendix-d-optimization-patterns-catalog). The
+sections below show only how `tiny_llama_v2.py` itself implements each optimization.
 
-Kernel fusion combines multiple operations into a single GPU kernel to reduce memory bandwidth requirements and kernel launch overhead. For complete mathematical foundations, see [TINY_LLAMA_ARCHITECTURE.md](../TINY_LLAMA_ARCHITECTURE.md).
+### 1. QKV Fusion
 
-#### Fusion Efficiency Analysis
-
-**Memory Bandwidth Reduction:**
-
-$$
-\text{Bandwidth Reduction} = 1 - \frac{\text{Fused Operations Memory}}{\text{Separate Operations Memory}}
-$$
-
-**For QKV Fusion:**
-
-$$
-\begin{aligned}
-\text{Separate}: & \quad 3 \times (\text{Input Read} + \text{Weight Read} + \text{Output Write}) \\
-& = 3 \times (B \times S \times D + D^2 + B \times S \times D) \\
-\text{Fused}: & \quad \text{Input Read} + 3 \times \text{Weight Read} + \text{Output Write} \\
-& = B \times S \times D + 3 \times D^2 + B \times S \times 3D \\
-\text{Reduction}: & \quad \frac{2 \times B \times S \times D}{\text{Total Separate Memory}} \approx 40\% \text{ for typical batch sizes}
-\end{aligned}
-$$
-
-### 1. QKV Fusion Implementation
-
-#### Detailed QKV Fusion Analysis
-
-**Before Fusion (Baseline):**
-```python
-# Three separate linear projections - 3 kernel launches
-q = self.q_proj(hidden_states)  # Kernel 1: GEMM [B,S,D] × [D,D] = [B,S,D]
-k = self.k_proj(hidden_states)  # Kernel 2: GEMM [B,S,D] × [D,D] = [B,S,D]
-v = self.v_proj(hidden_states)  # Kernel 3: GEMM [B,S,D] × [D,D] = [B,S,D]
-
-# Memory reads: 3x input tensor + 3x weight matrices
-# Memory writes: 3x output tensors
-# Total FLOPS: 3 × (2 × B × S × D^2)
-```
-
-**After Fusion (Optimized):**
-```python
-# Single fused projection - 1 kernel launch
-qkv = self.qkv_proj(hidden_states)  # Kernel 1: GEMM [B,S,D] × [D,3D] = [B,S,3D]
-q, k, v = qkv.chunk(3, dim=-1)       # Tensor view operation (no memory copy)
-
-# Memory reads: 1x input tensor + 1x weight matrix (3x size)
-# Memory writes: 1x output tensor (3x size)
-# Total FLOPS: 2 × B × S × D × 3D = 6 × B × S × D^2  (same compute)
-```
-
-**Performance Analysis:**
-```python
-# Kernel launch overhead reduction
-KERNEL_LAUNCH_OVERHEAD = {
-    'baseline_launches': 3,
-    'fused_launches': 1,
-    'reduction': '67% fewer kernel launches',
-    'overhead_per_launch': '5-50 μs depending on operation size',
-    'total_overhead_saved': '10-100 μs per attention layer'
-}
-
-# Memory bandwidth optimization
-MEMORY_BANDWIDTH = {
-    'baseline_reads': 'B×S×D (input) × 3 + D^2 × 3 (weights)',
-    'fused_reads': 'B×S×D (input) × 1 + D^2 × 3 (weights)',
-    'bandwidth_reduction': '~40% for typical batch sizes',
-    'cache_efficiency': 'Improved due to temporal locality'
-}
-```
-
-#### Fused QKV Implementation
+When `--enable-qkv-fusion` is active, `FusedAttention` projects Q, K, and V in a single GEMM
+instead of three, then splits the result with a cheap tensor-view operation (no memory copy):
 
 ```python
-class FusedQKVAttention(nn.Module):
-    """QKV-fused attention with detailed performance optimizations."""
-
-    def __init__(self, config):
-        super().__init__()
-        self.hidden_dim = config.hidden_dim
-        self.num_heads = config.num_attention_heads
-        self.head_dim = self.hidden_dim // self.num_heads
-
-        # Single fused QKV projection - critical optimization!
-        self.qkv_proj = nn.Linear(
-            config.hidden_dim,
-            3 * config.hidden_dim,
-            bias=False
-        )
-        self.o_proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
-
-        # RoPE for position embeddings
-        self.rotary_emb = RotaryEmbedding(self.head_dim)
-
-    def forward(self, hidden_states, attention_mask=None):
-        batch_size, seq_len, _ = hidden_states.size()
-
-        # OPTIMIZATION 1: Fused QKV projection (3 ops → 1 op)
-        with nvtx.range("fused_qkv_projection"):
-            qkv = self.qkv_proj(hidden_states)  # [B, S, 3*D]
-
-        # OPTIMIZATION 2: Efficient tensor chunking (no memory copy)
-        q, k, v = qkv.chunk(3, dim=-1)  # Each: [B, S, D]
-
-        # Reshape for multi-head attention
-        q = q.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        k = k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        v = v.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-
-        # Apply RoPE (rotary position embeddings)
-        q, k = self.rotary_emb(q, k, seq_len)
-
-        # OPTIMIZATION 3: Flash Attention (covered in next section)
-        with nvtx.range("flash_attention"):
-            attn_output = F.scaled_dot_product_attention(
-                q, k, v,
-                attn_mask=attention_mask,
-                is_causal=True  # Enables causal masking optimization
-            )
-
-        # Reshape and project output
-        attn_output = attn_output.transpose(1, 2).contiguous()
-        attn_output = attn_output.view(batch_size, seq_len, self.hidden_dim)
-
-        return self.o_proj(attn_output)
+if self.fusion_config.enable_qkv_fusion and self.qkv_proj is not None:
+    qkv = self.qkv_proj(x)  # one GEMM instead of three
+    q = qkv[:, :, :q_size].view(batch_size, seq_len, self.n_heads, self.head_dim)
+    k = qkv[:, :, q_size:q_size + kv_size].view(batch_size, seq_len, self.n_kv_heads, self.head_dim)
+    v = qkv[:, :, q_size + kv_size:].view(batch_size, seq_len, self.n_kv_heads, self.head_dim)
 ```
 
-### 2. Flash Attention Deep Dive
+### 2. Flash Attention
 
-#### Memory Complexity Analysis
-
-**Standard Attention Memory:**
-
-$$
-\begin{aligned}
-\text{Attention Matrix} &: \mathcal{O}(B \times H \times S^{2}) \\
-\text{For } S=1024: &\quad 1024^2 = 1M \text{ elements per head} \\
-\text{Total Memory} &: B \times H \times S^{2} \times 4 \text{ bytes} \\
-\text{Example}: &\quad 8 \times 8 \times 1024^2 \times 4 = 268\text{MB}
-\end{aligned}
-$$
-
-**Flash Attention Memory:**
-
-$$
-\begin{aligned}
-\text{Block Size} &: B_r \times B_c \quad (\text{typically } 64 \times 64) \\
-\text{Memory Usage} &: \mathcal{O}(B \times H \times (B_r + B_c) \times \frac{S^{2}}{B_r \times B_c}) \\
-&= \mathcal{O}(B \times H \times S) \text{ (linear in sequence length!)} \\
-\text{Reduction} &: \frac{S^{2}}{S} = S \text{-fold memory reduction}
-\end{aligned}
-$$
-
-#### Flash Attention Implementation Details
+When `--enable-flash-attention` is active (the default), attention uses PyTorch's
+`scaled_dot_product_attention`, which never materializes the full $S \times S$ attention matrix:
 
 ```python
-# Flash Attention Algorithm (PyTorch implementation)
-def flash_attention_forward(q, k, v, mask=None):
-    """Memory-efficient attention with O(N) memory complexity."""
-
-    # Use PyTorch's optimized implementation
-    return F.scaled_dot_product_attention(
-        q, k, v,
-        attn_mask=mask,
-        dropout_p=0.0,
-        is_causal=True,  # Enables causal mask optimization
-        scale=None       # Uses 1/sqrt(head_dim) automatically
-    )
-
-# The above function automatically:
-# 1. Tiles the computation into blocks
-# 2. Computes attention scores incrementally
-# 3. Maintains numerical stability with online softmax
-# 4. Minimizes memory transfers between HBM and SRAM
+attn_output = F.scaled_dot_product_attention(
+    q, k, v,
+    attn_mask=None,
+    dropout_p=self.fusion_config.flash_attention_dropout if self.training else 0.0,
+    is_causal=True,
+)
 ```
 
-**Flash Attention Performance Characteristics:**
-```python
-FLASH_ATTENTION_BENEFITS = {
-    'memory_complexity': {
-        'standard': 'O(B × H × S^2)',
-        'flash': 'O(B × H × S)',
-        'reduction_factor': 'S (sequence length)'
-    },
-    'computation': {
-        'flops': 'Same as standard attention',
-        'io_complexity': 'O(S^2 / √M) vs O(S^2) where M is SRAM size',
-        'wall_clock': '2-4x faster for sequences > 512'
-    },
-    'numerical_stability': {
-        'method': 'Online softmax with running max',
-        'precision': 'Better numerical stability than standard attention',
-        'overflow_protection': 'Built-in overflow/underflow handling'
-    }
-}
-```
+Exercise 2 above measures how this changes peak memory scaling with sequence length in practice.
 
-### 3. SwiGLU Fusion Implementation
+### 3. SwiGLU Fusion (`FusedSwiGLU`, `tiny_llama_v2.py`)
 
-#### SwiGLU Mathematical Analysis
-
-**Baseline SwiGLU (Separate Operations):**
-
-$$
-\begin{aligned}
-\text{gate} &= xW_{\text{gate}} + b_{\text{gate}} \quad \text{(Linear projection 1)} \\
-\text{up} &= xW_{\text{up}} + b_{\text{up}} \quad \text{(Linear projection 2)} \\
-\text{activated} &= \text{SiLU}(\text{gate}) \quad \text{(Activation function)} \\
-\text{intermediate} &= \text{activated} \odot \text{up} \quad \text{(Element-wise multiply)} \\
-\text{output} &= \text{intermediate} W_{\text{down}} + b_{\text{down}} \quad \text{(Linear projection 3)}
-\end{aligned}
-$$
-
-**Fused SwiGLU (Optimized):**
-
-$$
-\begin{aligned}
-\text{tmp}_\text{gate,up} &= x[W_{\text{gate}} \parallel W_{\text{up}}] \quad \text{(Single GEMM)} \\
-\text{gate, up} &= \text{split}(\text{tmp}_\text{gate,up}, \text{dim}=-1) \quad \text{(Tensor view)} \\
-\text{output} &= (\text{SiLU}(\text{gate}) \odot \text{up})W_{\text{down}} \quad \text{(Fused activation + projection)}
-\end{aligned}
-$$
-
-#### Performance Impact Analysis
+When `--enable-swiglu-fusion` is active, the gate and up projections are combined into one GEMM:
 
 ```python
-# FLOP count comparison
-SWIGLU_FLOPS = {
-    'gate_projection': 2 * batch_size * seq_len * hidden_dim * intermediate_dim,
-    'up_projection': 2 * batch_size * seq_len * hidden_dim * intermediate_dim,
-    'down_projection': 2 * batch_size * seq_len * intermediate_dim * hidden_dim,
-    'silu_activation': batch_size * seq_len * intermediate_dim,  # Element-wise
-    'elementwise_multiply': batch_size * seq_len * intermediate_dim,  # Element-wise
-}
-
-# Memory access pattern optimization
-MEMORY_ACCESS_OPTIMIZATION = {
-    'baseline_memory_ops': {
-        'gate_proj': 'Input read + Weight read + Output write',
-        'up_proj': 'Input read + Weight read + Output write',
-        'down_proj': 'Input read + Weight read + Output write',
-        'total_input_reads': 3,  # Major inefficiency!
-    },
-    'fused_memory_ops': {
-        'gate_up_proj': 'Input read + Weight read + Output write',
-        'down_proj': 'Input read + Weight read + Output write',
-        'total_input_reads': 2,  # 33% reduction in memory bandwidth
-    }
-}
+if self.fusion_config.enable_swiglu_fusion and self.gate_up_proj is not None:
+    gate_up = self.gate_up_proj(x)
+    gate, up = gate_up.chunk(2, dim=-1)
+    intermediate = F.silu(gate) * up
 ```
 
-#### Detailed SwiGLU Fusion Implementation
+### 4. `torch.compile` Integration
 
-```python
-class FusedSwiGLU(nn.Module):
-    """SwiGLU with gate/up projection fusion for optimal performance."""
-
-    def __init__(self, config):
-        super().__init__()
-        self.hidden_dim = config.hidden_dim
-        self.intermediate_dim = config.intermediate_dim
-
-        # OPTIMIZATION: Fused gate and up projections
-        self.gate_up_proj = nn.Linear(
-            self.hidden_dim,
-            2 * self.intermediate_dim,  # Combined weight matrix
-            bias=False
-        )
-
-        self.down_proj = nn.Linear(
-            self.intermediate_dim,
-            self.hidden_dim,
-            bias=False
-        )
-
-    def forward(self, hidden_states):
-        batch_size, seq_len, hidden_dim = hidden_states.shape
-
-        # OPTIMIZATION 1: Single GEMM for gate and up projections
-        with nvtx.range("fused_gate_up_projection"):
-            gate_up = self.gate_up_proj(hidden_states)  # [B, S, 2*I]
-
-        # OPTIMIZATION 2: Efficient tensor splitting (no memory copy)
-        gate, up = gate_up.chunk(2, dim=-1)  # Each: [B, S, I]
-
-        # OPTIMIZATION 3: Fused SiLU activation with element-wise multiply
-        with nvtx.range("silu_and_multiply"):
-            # SiLU: x * sigmoid(x) = x / (1 + exp(-x))
-            intermediate = F.silu(gate) * up
-
-        # Final down projection
-        with nvtx.range("down_projection"):
-            output = self.down_proj(intermediate)
-
-        return output
-```
-
-**Advanced SwiGLU Optimizations:**
-```python
-# Custom SiLU implementation for maximum efficiency
-def fused_silu_multiply(gate, up):
-    """Fused SiLU activation with element-wise multiplication."""
-    # Can be further optimized with custom kernels in Version 3
-    return F.silu(gate) * up
-
-# Memory layout optimization
-def optimized_weight_layout(gate_weight, up_weight):
-    """Optimize weight matrix layout for fused GEMM."""
-    # Concatenate weights for optimal memory access
-    return torch.cat([gate_weight, up_weight], dim=0)
-```
-
-### 4. Torch Compile Integration
-
-#### Graph-Level Optimization
-
-```python
-# Automatic fusion through torch.compile
-@torch.compile(mode='max-autotune')
-class CompiledTinyLlama(nn.Module):
-    """Automatically optimized model with torch.compile."""
-
-    def __init__(self, config):
-        super().__init__()
-        self.layers = nn.ModuleList([
-            FusedTransformerBlock(config) for _ in range(config.num_layers)
-        ])
-
-    def forward(self, input_ids, attention_mask=None):
-        # torch.compile will automatically:
-        # 1. Fuse adjacent operations
-        # 2. Optimize memory layouts
-        # 3. Generate specialized kernels
-        # 4. Eliminate redundant operations
-
-        hidden_states = self.embed_tokens(input_ids)
-
-        for layer in self.layers:
-            hidden_states = layer(hidden_states, attention_mask)
-
-        return self.norm(hidden_states)
-```
-
-**Torch Compile Optimization Benefits:**
-```python
-TORCH_COMPILE_OPTIMIZATIONS = {
-    'automatic_fusion': {
-        'elementwise_ops': 'Fuses adjacent elementwise operations',
-        'reduction_ops': 'Combines reductions where possible',
-        'memory_planning': 'Optimizes tensor allocation and deallocation'
-    },
-    'kernel_specialization': {
-        'shape_specialization': 'Generates optimized kernels for specific shapes',
-        'dtype_optimization': 'Optimizes for specific data types',
-        'device_targeting': 'AMD GPU-specific optimizations'
-    },
-    'graph_optimization': {
-        'dead_code_elimination': 'Removes unused operations',
-        'constant_folding': 'Precomputes constant expressions',
-        'common_subexpression': 'Eliminates redundant computations'
-    }
-}
-```
-
-### Fusion Performance Analysis Framework
-
-#### Kernel Launch Reduction Analysis
-
-```python
-# Theoretical kernel count analysis
-KERNEL_COUNT_ANALYSIS = {
-    'baseline_attention': {
-        'q_projection': 1,
-        'k_projection': 1,
-        'v_projection': 1,
-        'attention_computation': 3,  # QK^T, softmax, attention*V
-        'output_projection': 1,
-        'total': 7
-    },
-    'fused_attention': {
-        'qkv_projection': 1,  # Fused Q,K,V
-        'flash_attention': 1,  # Optimized attention
-        'output_projection': 1,
-        'total': 3
-    },
-    'reduction': '57% fewer kernels per attention layer'
-}
-
-# Memory bandwidth utilization
-MEMORY_BANDWIDTH_ANALYSIS = {
-    'baseline_efficiency': {
-        'multiple_small_ops': 'Poor memory bandwidth utilization',
-        'cache_misses': 'Frequent cache evictions between operations',
-        'bandwidth_usage': '40-60% of peak bandwidth'
-    },
-    'fused_efficiency': {
-        'larger_operations': 'Better memory bandwidth utilization',
-        'temporal_locality': 'Improved cache reuse',
-        'bandwidth_usage': '70-85% of peak bandwidth'
-    }
-}
-```
-
-#### Arithmetic Intensity Optimization
-
-```python
-# Roofline model analysis for fusion optimizations
-def calculate_arithmetic_intensity(operation_type, batch_size, seq_len, hidden_dim):
-    """Calculate arithmetic intensity for roofline analysis."""
-
-    intensity_metrics = {
-        'baseline_attention': {
-            'flops': 4 * batch_size * seq_len * hidden_dim ** 2,
-            'memory_bytes': 3 * (batch_size * seq_len * hidden_dim * 4),  # 3 separate reads
-            'arithmetic_intensity': 'flops / memory_bytes'
-        },
-        'fused_qkv_attention': {
-            'flops': 4 * batch_size * seq_len * hidden_dim ** 2,  # Same compute
-            'memory_bytes': 1 * (batch_size * seq_len * hidden_dim * 4),  # Single read
-            'arithmetic_intensity': '3x higher than baseline'
-        }
-    }
-
-    return intensity_metrics
-```
-
-## Key Performance Improvements
+`--enable-torch-compile` wraps the model with `torch.compile()`, letting PyTorch automatically
+fuse remaining elementwise/reduction operations and specialize kernels for the model's shapes.
+See Exercise 1's three-way comparison for the measured effect on this workload.
 
 ### Expected Performance Gains
 
-| Optimization | Impact | Memory Reduction | Kernel Reduction | Implementation Effort |
-|-------------|--------|------------------|------------------|---------------------|
-| **QKV Fusion** | 1.2-1.4x | 15-25% | 33% (3→1 kernels) | Low |
-| **Flash Attention** | 1.3-2.0x | 50-80% | 20% fewer kernels | Medium |
-| **SwiGLU Fusion** | 1.1-1.3x | 10-20% | 50% (2→1 kernels) | Low |
-| **Torch Compile** | 1.1-1.2x | 5-10% | 10-30% | Very Low |
-| **Combined Effect** | **1.6-2.5x** | **60-90%** | **40-60%** | - |
+| Optimization | Impact | Memory Reduction | Kernel Reduction |
+|-------------|--------|------------------|------------------|
+| **QKV Fusion** | 1.2-1.4x | 15-25% | 33% (3→1 kernels) |
+| **Flash Attention** | 1.3-2.0x | 50-80% | 20% fewer kernels |
+| **SwiGLU Fusion** | 1.1-1.3x | 10-20% | 50% (2→1 kernels) |
+| **Torch Compile** | 1.1-1.2x | 5-10% | 10-30% |
 
-### Scaling Characteristics
-
-- **Batch Size Scaling**: Improved efficiency at larger batch sizes
-- **Sequence Length Scaling**: Near-linear memory scaling (vs. quadratic)
-- **Model Size Scaling**: Better utilization for larger hidden dimensions
-- **Multi-GPU Scaling**: Reduced communication overhead
-
-<!-- Commenting this until we can fix scripts
-
-## ROCm Profiling Workflow
-
-### Comprehensive Profiling Pipeline
-
-```bash
-# Complete ROCm profiling suite
-bash run_all_profilers.sh \
-    --batch-size 8 \
-    --seq-len 128 \
-    --enable-rocm-tools \
-    --profile-dir ./complete_rocm_analysis
-```
-
-This orchestrates:
-1. **PyTorch Profiler** - Framework-level analysis
-2. **DeepSpeed FLOPS** - Computational efficiency
-3. **rocprofv3** - Basic kernel profiling
-4. **rocprof-sys** - System monitoring
-5. **rocprof-compute** - Advanced analysis
-
-### Profiling Data Analysis
-
-```bash
-# Generate comprehensive comparison report
-python generate_fusion_report.py \
-    --baseline ../version1_pytorch_baseline/complete_analysis \
-    --fused ./complete_rocm_analysis \
-    --output ./fusion_comparison_report.md
-```
--->
-
-## Advanced Features
-
-### Configurable Fusion Levels
-
-```bash
-# Selective fusion testing
-python tiny_llama_v2.py \
-    --enable-qkv-fusion \
-    --enable-flash-attention \
-    --disable-swiglu-fusion \
-    --enable-torch-compile
-
-# A/B testing different fusion combinations
-python fusion_ablation_study.py --all-combinations
-```
-
-### Dynamic Batch Size Optimization
-
-```bash
-# Find optimal batch size for current hardware
-python optimize_batch_size.py \
-    --target-memory-usage 0.8 \
-    --seq-len 128 \
-    --optimization-target throughput
-```
-
-### Mixed Precision Integration
-
-```bash
-# Test mixed precision with fusion
-python tiny_llama_v2.py \
-    --use-amp \
-    --amp-dtype bfloat16 \
-    --enable-all-fusion
-```
-
-## Performance Validation
-
-### Regression Testing
-
-```bash
-# Numerical accuracy validation
-python validate_numerical_accuracy.py \
-    --baseline ../version1_pytorch_baseline/tiny_llama_v1.py \
-    --optimized ./tiny_llama_v2.py \
-    --tolerance 1e-4
-
-# Performance regression testing
-python performance_regression_test.py \
-    --baseline-results ../version1_baseline_metrics.json \
-    --current-results ./version2_metrics.json \
-    --min-speedup 1.3
-```
-
-### Benchmark Suite
-
-```bash
-# Comprehensive benchmarking
-python benchmark_suite.py \
-    --models v1,v2 \
-    --batch-sizes 4,8,16,32 \
-    --seq-lengths 128,256,512 \
-    --metrics throughput,memory,accuracy
-```
+These are general expectations from the optimization literature; see Exercise 1's reference
+results table above for the actual measured numbers on this workload.
 
 ## Troubleshooting
 
-### Common Issues
+### Flash Attention Compatibility
 
-#### Flash Attention Compatibility
 ```bash
 # Check PyTorch version compatibility
 python -c "import torch; print(torch.__version__); print(hasattr(torch.nn.functional, 'scaled_dot_product_attention'))"
-
-# Fallback for older PyTorch versions
-export PYTORCH_FALLBACK_ATTENTION=1
 ```
 
-#### ROCm Tools Permission Issues
-```bash
-# Ensure proper permissions for ROCm profiling
-sudo usermod -a -G render $USER
-export ROCPROF_COMPUTE_DISABLE_AQL_DEBUG=1
-```
-
-#### Memory Issues with Larger Sequences
-```bash
-# Enable memory optimization flags
-export PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:256
-export HIP_LAUNCH_BLOCKING=1  # For debugging
-```
-
-<!-- 
-### Performance Debugging
-
-#### Kernel Launch Analysis
-```bash
-# Analyze kernel launch patterns
-rocprof --hip-trace --kernel-trace python tiny_llama_v2.py
-python analyze_kernel_launches.py --trace-file results.csv
-```
-
-#### Memory Bandwidth Utilization
-```bash
-# Detailed memory analysis
-python memory_bandwidth_analyzer.py \
-    --profile-data ./complete_rocm_analysis \
-    --generate-roofline-plot
-```
--->
+For general ROCm profiling and memory troubleshooting (permissions, OOM, numerical instability),
+see [Appendix F of TECHNICAL_APPENDICES.md](../TECHNICAL_APPENDICES.md#appendix-f-debugging-and-troubleshooting-guide).
 
 ## Expected Learning Outcomes
 
@@ -934,30 +444,4 @@ After mastering Version 2:
 5. **Establish performance baselines** for advanced optimizations
 
 **Ready for Custom Kernels? Proceed to [Version 3: Triton Integration](../version3_triton/README.md)**
-
-<!--
----
-
-## Quick Start Commands
-
-```bash
-# Complete Version 2 workflow
-cd version2_pytorch_fused
-
-# 1. Basic fused training
-python tiny_llama_v2.py --batch-size 8 --enable-all-fusion
-
-# 2. Comprehensive profiling
-bash run_all_profilers.sh --enable-rocm-tools
-
-# 3. Compare with Version 1
-python compare_versions.py --v1 ../version1_pytorch_baseline --v2 .
-
-# 4. Generate optimization report
-python generate_fusion_report.py --output-dir ./optimization_analysis
-```
--->
-
-**Expected Results**: 1.6-2.5x speedup, 60-90% memory reduction, comprehensive ROCm profiling mastery.
-
 

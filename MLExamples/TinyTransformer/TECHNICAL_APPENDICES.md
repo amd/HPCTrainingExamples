@@ -278,6 +278,8 @@ For more details, refer to this [ROCm blog post](https://rocm.blogs.amd.com/soft
 | **Kernel Performance Analysis** | ✓ Basic | ✓ Basic | ✓ Advanced |
 | **Roofline Analysis** | ✗ No | ✗ No | ✓ Yes |
 | **Multi-process** | ✓ Yes | ✓ Yes | ✗ No |
+| **Advanced Thread Tracing (ATT)** | ✓ Yes | ✗ No | ✗ No |
+| **PC Sampling** | ✓ Yes | ✗ No | ◐ Partial (experimental) |
 
 #### C.1.2 Command Reference
 
@@ -306,7 +308,10 @@ rocprof-sys-run --profile --trace -- script.py
 rocprof-sys-avail -G /path/to/.rocprofsys.cfg
 export ROCPROFSYS_CONFIG_FILE=/path/to/.rocprofsys.cfg
 
-# View the trace (.proto file) in Perfetto UI
+# View the trace (<name>.pftrace file, with a companion rocpd .db database) in Perfetto UI
+
+# Scope collection to named ROCTx region(s) (e.g. only the "attention" range; comma-separate for multiple)
+rocprof-sys-run --rocm=kernel,roctx --selected-regions=attention -T -o <output_dir> -- python3 script.py
 ```
 
 **rocprof-compute (ROCm Compute Profiler):**
@@ -315,8 +320,11 @@ export ROCPROFSYS_CONFIG_FILE=/path/to/.rocprofsys.cfg
 # Collect a profile
 rocprof-compute profile --name experiment --no-roof -- python3 script.py
 
-# Generate roofline plots with legend by running empirical benchmarks on device 0 only
-rocprof-compute profile --roof-only --kernel-names --device 0 --name roofline_experiment -- python3 script.py
+# Collect roofline counter data by running empirical benchmarks on device 0 only
+rocprof-compute profile --roof-only --device 0 --name roofline_experiment -- python3 script.py
+
+# Generate the roofline plot (single interactive HTML file, empirRoof_gpu-<id>.html) from the collected data
+rocprof-compute analyze -p workloads/roofline_experiment/<GPU_ARCH>
 
 # List GPU kernel hotspots and dispatches
 rocprof-compute analyze -p workloads/experiment/<GPU_ARCH> --list-stats
