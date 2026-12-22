@@ -421,7 +421,7 @@ class FusedAttention(nn.Module):
         self.dropout = nn.Dropout(config.dropout)
 
     def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None, start_pos: int = 0) -> torch.Tensor:
-        with record_function("fused_attention"):
+        with record_function("fused_attention"), nvtx.range("attention"):
             batch_size, seq_len, _ = x.shape
 
             if self.fusion_config.enable_qkv_fusion and self.qkv_proj is not None:
