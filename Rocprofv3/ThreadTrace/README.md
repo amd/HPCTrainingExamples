@@ -29,7 +29,7 @@ make run
 
 ## Thread trace with rocprofv3
 
-Official guide: [Using thread trace](https://rocm.docs.amd.com/projects/rocprofiler-sdk/en/develop/how-to/using-thread-trace.html) (develop branch; your installed ROCm may differ). A short excerpt is in [`docs/using-thread-trace.md`](docs/using-thread-trace.md).
+Official guide: [Using thread trace](https://rocm.docs.amd.com/projects/rocprofiler-sdk/en/develop/how-to/using-thread-trace.html) (develop branch; your installed ROCm may differ).
 
 **Default-style collection** (run `matmul` under Slurm; example inside `salloc`):
 

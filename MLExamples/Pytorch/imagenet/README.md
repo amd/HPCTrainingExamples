@@ -416,7 +416,7 @@ echo "=== Calculating the performance =="
 Stock upstream `main.py` prints periodic `Epoch:` progress lines that include the
 per-step `Time`. The [`images_per_sec.sh`](images_per_sec.sh) helper parses those
 logs (`run_1.log`, `run_2.log`, `run_4.log` written by
-[`main.py`](main.py)) and prints one line per GPU count:
+`main.py`) and prints one line per GPU count:
 
 ```
 run_1.log  img/s=968   step=0.1322s  batch=128  peak_mem_mb=...  speedup=1.00x

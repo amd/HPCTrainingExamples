@@ -152,7 +152,7 @@ the build in §1. Each is a small change to the command or a click in the plot.
    move?* They should not — the roofline is a **per-kernel compute/bandwidth**
    picture and is blind to MPI. Use this to argue why a roofline tool is the wrong
    instrument for a communication problem (use [rocprof-sys](rocprofiler-systems.md)
-   or the [nsys](nsys.md) timeline for that).
+   or the nsys timeline for that).
 
 6. **Two ranks, one workload.** Run `mpirun -n 2 ./cg_gpu src/Dubcova2.pm rccl` under
    the profiler (needs a `--gres=gpu:2` allocation). The tool profiles each rank and
@@ -219,5 +219,5 @@ in a browser on the node:
 ## See also
 
 - [rocprof-compute](rocprof-compute.md) — the interactive roofline GUI
-- [rocprof-sys](rocprofiler-systems.md) / [nsys](nsys.md) — timelines, for the
+- [rocprof-sys](rocprofiler-systems.md) / nsys — timelines, for the
   *communication* story a roofline cannot show

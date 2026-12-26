@@ -3,7 +3,7 @@
 
 # AMD Accelerator Cloud (AAC)
 
-File: [login_info/AAC/README.md](`https://raw.githubusercontent.com/amd/HPCTrainingExamples/refs/heads/main/login_info/AAC/README.md`) at https://github.com/amd/HPCTrainingExamples
+File: [login_info/AAC/README.md](https://raw.githubusercontent.com/amd/HPCTrainingExamples/refs/heads/main/login_info/AAC/README.md) at https://github.com/amd/HPCTrainingExamples
 
 We have some small cloud based systems available for training activities. Attendees can login using the instructions 
 below. This set of instructions assumes that users have already received their `<username>` and `<port_number>` for 
