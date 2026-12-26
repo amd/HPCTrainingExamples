@@ -1,9 +1,9 @@
 
 ## Complete the matrix multiply kernel
 
-README.md in `HPCTrainingExamples/HIP/05_compare_with_library` of the Training Exercises repository.
+README.md in `HPCTrainingExamples/HIP/basic_examples/05_compare_with_library` of the Training Exercises repository.
 
-In this exercise, we will use the `matrix_multiply` kernel we completed in `04_complete_the_kernel` and compare its performance against the hipBLAS version of DGEMM. 
+In this exercise, we will use the `matrix_multiply` kernel we completed in `04_complete_matrix_multiply` and compare its performance against the hipBLAS version of DGEMM. 
 
 You will not need to make any code changes. Instead, you will simply compile the code and submit the job. This will run the code under the `rocprof` profiling tool and parse the results. 
 
