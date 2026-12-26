@@ -1,13 +1,14 @@
 # Ghost exchange example in Python (MPI halo exchange with mpi4py)
 
 These versions run the 2D stencil code on the GPU and exchange the ghost (halo)
-cells with MPI through `mpi4py`. The GPU work is done with one of two frameworks,
-CuPy or hip-python, and each comes in the same two variants of the exchange:
+cells with MPI through `mpi4py`. The GPU work is done with one of three frameworks,
+CuPy, hip-python or PyTorch, and each comes in the same two variants of the exchange:
 
-| directory     | host-staged MPI | GPU-aware MPI             |
-|---------------|-----------------|---------------------------|
-| `cupy/`       | `ghost_cupy.py` | `ghost_cupy_gpu_aware.py` |
-| `hip-python/` | `ghost_hip.py`  | `ghost_hip_gpu_aware.py`  |
+| directory     | host-staged MPI  | GPU-aware MPI              |
+|---------------|------------------|----------------------------|
+| `cupy/`       | `ghost_cupy.py`  | `ghost_cupy_gpu_aware.py`  |
+| `hip-python/` | `ghost_hip.py`   | `ghost_hip_gpu_aware.py`   |
+| `pytorch/`    | `ghost_torch.py` | `ghost_torch_gpu_aware.py` |
 
 - The host-staged variants copy the halo data to host memory before the MPI
   exchange and back to the GPU afterwards, so they run with any MPI. `ghost_cupy.py`
@@ -15,9 +16,9 @@ CuPy or hip-python, and each comes in the same two variants of the exchange:
 - The GPU-aware variants hand device buffers straight to MPI and therefore need a
   GPU-aware MPI (for example OpenMPI built with UCX and ROCm support).
 
-## CuPy and hip-python
+## CuPy, hip-python and PyTorch
 
-The two frameworks start from different places:
+The frameworks start from different places:
 
 - The CuPy versions are the NumPy CPU reference (`cpu/orig.py`) moved to the GPU.
   The arrays are CuPy arrays and the code keeps the NumPy array style: slice
@@ -36,6 +37,12 @@ The two frameworks start from different places:
   are packed into contiguous buffers by the `ghost_*_send` kernels and unpacked by
   the `ghost_*_recv` kernels, while the top/bottom halo rows, which are already
   contiguous, are exchanged directly from the array.
+- The PyTorch versions are the CuPy versions with the arrays changed to PyTorch
+  tensors on the GPU (device `"cuda"`, which is HIP on ROCm). They were copied from
+  the CuPy scripts and keep the same NumPy array style, so the stencil, the boundary
+  conditions, the halo buffers and the host staging are identical; only the array
+  library calls differ (`torch.zeros`/`torch.exp`, `.cpu().numpy()` /
+  `torch.as_tensor` for the host copies, `torch.cuda.synchronize`).
 
 Expect the hip-python stencil to be faster: `blur` reads and writes each cell once
 per iteration, while the CuPy slice expression runs several kernels, each making a
@@ -53,7 +60,9 @@ arrays expose that interface, so the CuPy GPU-aware variant passes its arrays as
 they are. A `hip-python` allocation does not, so `ghost_hip_gpu_aware.py` wraps
 each device pointer in a small `__cuda_array_interface__` view (`_DeviceCAI`). The
 view only advertises the pointer, length and data type to `mpi4py`; the transfer
-itself is done by MPI, exactly as in C/C++.
+itself is done by MPI, exactly as in C/C++. PyTorch CUDA tensors also expose
+`__cuda_array_interface__`, so the PyTorch GPU-aware variant
+(`ghost_torch_gpu_aware.py`) passes its tensors directly, like the CuPy one.
 
 GPU kernels run asynchronously with respect to the host, and MPI does not know
 about them. Both GPU-aware variants therefore synchronize the GPU before handing
@@ -69,12 +78,14 @@ solutions). In addition to the common modules, load the module of the framework:
 ```
 module load cupy        # for cupy/
 module load hip-python  # for hip-python/
+module load pytorch     # for pytorch/
 ```
 
-Both are installed as modules by scripts in
+These are installed as modules by scripts in
 [HPCTrainingDock](https://github.com/amd/HPCTrainingDock):
-`extras/scripts/cupy_setup.sh` and `extras/scripts/hip-python_setup.sh` (the latter
-installs the HIP bindings that match your ROCm installation).
+`extras/scripts/cupy_setup.sh`, `extras/scripts/hip-python_setup.sh` (the latter
+installs the HIP bindings that match your ROCm installation) and
+`extras/scripts/pytorch_setup.sh`.
 
 ## Running
 
@@ -90,5 +101,10 @@ cd hip-python
 mpirun -n 4 ../../gpu_wrapper.sh python3 ghost_hip.py -x 2 -y 2 -i 200 -j 200 -c -I 100 -p
 ```
 
-Swap in `ghost_cupy_gpu_aware.py` or `ghost_hip_gpu_aware.py` for the GPU-aware
-exchange.
+```
+cd pytorch
+mpirun -n 4 ../../gpu_wrapper.sh python3 ghost_torch.py -x 2 -y 2 -i 200 -j 200 -c -I 100 -p
+```
+
+Swap in `ghost_cupy_gpu_aware.py`, `ghost_hip_gpu_aware.py` or
+`ghost_torch_gpu_aware.py` for the GPU-aware exchange.
